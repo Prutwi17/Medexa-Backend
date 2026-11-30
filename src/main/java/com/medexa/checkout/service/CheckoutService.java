@@ -415,7 +415,15 @@ public class CheckoutService {
                 && !snapshot.orderId().equals(session.getRazorpayOrderId())) {
             throw new BusinessRuleException("Gateway payment order ID mismatch.");
         }
-        if (snapshot.amountPaise() > 0 && snapshot.amountPaise() != expectedPaise) {
+        if (snapshot.currency() != null && !snapshot.currency().isBlank()
+                && !session.getCurrency().equalsIgnoreCase(snapshot.currency())) {
+            throw new BusinessRuleException("Gateway payment currency mismatch.");
+        }
+        if (razorpayGatewayClient.isLiveGatewayConfigured()) {
+            if (snapshot.amountPaise() <= 0 || snapshot.amountPaise() != expectedPaise) {
+                throw new BusinessRuleException("Gateway paid amount does not match server checkout total.");
+            }
+        } else if (snapshot.amountPaise() > 0 && snapshot.amountPaise() != expectedPaise) {
             throw new BusinessRuleException("Gateway paid amount does not match server checkout total.");
         }
 
@@ -515,11 +523,18 @@ public class CheckoutService {
             Long customerId,
             String paymentReference,
             PaymentVerifyRequest request) {
-        Payment lockedPayment = paymentRepository.findByPaymentReferenceForUpdate(paymentReference)
+        Payment lookup = paymentRepository.findByPaymentReference(paymentReference)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment record not found."));
-        if (!lockedPayment.getCustomer().getId().equals(customerId)) {
+        if (!lookup.getCustomer().getId().equals(customerId)) {
             throw new ResourceNotFoundException("Payment record not found.");
         }
+
+        // Consistent lock order: CheckoutSession first, then Payment (prevents AB-BA deadlocks)
+        CheckoutSession session = checkoutRepository
+                .findByCheckoutReferenceForUpdate(lookup.getCheckoutSession().getCheckoutReference())
+                .orElseThrow(() -> new ResourceNotFoundException("Checkout session not found."));
+        Payment lockedPayment = paymentRepository.findByPaymentReferenceForUpdate(paymentReference)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment record not found."));
 
         if (lockedPayment.getStatus() == PaymentStatus.CAPTURED
                 || lockedPayment.getStatus() == PaymentStatus.REFUNDED
@@ -529,10 +544,6 @@ public class CheckoutService {
                     paymentEventRepository.findByPaymentIdOrderByCreatedAtAscIdAsc(lockedPayment.getId())
             );
         }
-
-        CheckoutSession session = checkoutRepository
-                .findByCheckoutReferenceForUpdate(lockedPayment.getCheckoutSession().getCheckoutReference())
-                .orElseThrow(() -> new ResourceNotFoundException("Checkout session not found."));
 
         String requestedPaymentId = request != null && request.razorpayPaymentId() != null
                 && !request.razorpayPaymentId().isBlank()
@@ -564,13 +575,32 @@ public class CheckoutService {
         }
 
         String gatewayStatus = snapshot.status() != null ? snapshot.status().toLowerCase() : "created";
-        lockedPayment.setGatewayPaymentId(snapshot.paymentId());
-        lockedPayment.setLastGatewayStatus(gatewayStatus);
-        lockedPayment.setVerificationMethod("SERVER_FETCH");
 
         if ("captured".equals(gatewayStatus)) {
+            if (session.getStatus() != CheckoutStatus.AWAITING_PAYMENT && session.getStatus() != CheckoutStatus.PAID) {
+                throw new BusinessRuleException("Checkout session is no longer awaiting payment (" + session.getStatus() + ").");
+            }
+            if (razorpayGatewayClient.isLiveGatewayConfigured()) {
+                if (snapshot.orderId() == null || !snapshot.orderId().equals(lockedPayment.getGatewayOrderId())) {
+                    throw new BusinessRuleException("Gateway payment order ID mismatch.");
+                }
+                long expectedPaise = session.getGrandTotal().multiply(ONE_HUNDRED).longValue();
+                if (snapshot.amountPaise() <= 0 || snapshot.amountPaise() != expectedPaise) {
+                    throw new BusinessRuleException("Gateway paid amount does not match server checkout total.");
+                }
+                if (snapshot.currency() != null && !snapshot.currency().isBlank()
+                        && !session.getCurrency().equalsIgnoreCase(snapshot.currency())) {
+                    throw new BusinessRuleException("Gateway payment currency mismatch.");
+                }
+            }
+            lockedPayment.setGatewayPaymentId(snapshot.paymentId());
+            lockedPayment.setLastGatewayStatus(gatewayStatus);
+            lockedPayment.setVerificationMethod("SERVER_FETCH");
             finalizeCapturedPayment(session, lockedPayment, snapshot.paymentId(), null, "SERVER_FETCH");
         } else if ("authorized".equals(gatewayStatus)) {
+            lockedPayment.setGatewayPaymentId(snapshot.paymentId());
+            lockedPayment.setLastGatewayStatus(gatewayStatus);
+            lockedPayment.setVerificationMethod("SERVER_FETCH");
             PaymentStatus prev = lockedPayment.getStatus();
             lockedPayment.setStatus(PaymentStatus.AUTHORIZED);
             lockedPayment.setAuthorizedAt(Instant.now());
@@ -585,6 +615,9 @@ public class CheckoutService {
                     "Payment authorized at gateway; awaiting capture"
             );
         } else if ("failed".equals(gatewayStatus)) {
+            lockedPayment.setGatewayPaymentId(snapshot.paymentId());
+            lockedPayment.setLastGatewayStatus(gatewayStatus);
+            lockedPayment.setVerificationMethod("SERVER_FETCH");
             markPaymentFailedInternal(
                     session,
                     lockedPayment,
@@ -607,21 +640,26 @@ public class CheckoutService {
             String gatewayPaymentId,
             long paidAmountPaise,
             String eventId) {
-        Optional<Payment> payOpt = paymentRepository.findByGatewayOrderIdForUpdate(gatewayOrderId);
-        if (payOpt.isEmpty()) {
+        Optional<Payment> lookup = paymentRepository.findByGatewayOrderId(gatewayOrderId);
+        if (lookup.isEmpty()) {
             return "No internal payment found for gateway order " + gatewayOrderId;
         }
-        Payment payment = payOpt.get();
+        // Consistent lock order: CheckoutSession first, then Payment
+        CheckoutSession session = checkoutRepository
+                .findByCheckoutReferenceForUpdate(lookup.get().getCheckoutSession().getCheckoutReference())
+                .orElseThrow();
+        Payment payment = paymentRepository.findByGatewayOrderIdForUpdate(gatewayOrderId)
+                .orElseThrow();
+
         if (payment.getStatus() == PaymentStatus.CAPTURED
                 || payment.getStatus() == PaymentStatus.REFUNDED
                 || payment.getStatus() == PaymentStatus.PARTIALLY_REFUNDED) {
             return "IGNORED_OUT_OF_ORDER: Payment already captured";
         }
-        CheckoutSession session = checkoutRepository
-                .findByCheckoutReferenceForUpdate(payment.getCheckoutSession().getCheckoutReference())
-                .orElseThrow();
+
         long expectedPaise = session.getGrandTotal().multiply(ONE_HUNDRED).longValue();
-        if (paidAmountPaise > 0 && paidAmountPaise != expectedPaise) {
+        if ((razorpayGatewayClient.isLiveGatewayConfigured() && paidAmountPaise <= 0)
+                || (paidAmountPaise > 0 && paidAmountPaise != expectedPaise)) {
             paymentLedgerService.recordEvent(
                     payment,
                     "RAZORPAY_WEBHOOK",
@@ -632,6 +670,26 @@ public class CheckoutService {
                     "Webhook captured amount " + paidAmountPaise + " != expected " + expectedPaise
             );
             return "FAILED: Captured amount mismatch";
+        }
+
+        if (session.getStatus() == CheckoutStatus.EXPIRED
+                || session.getStatus() == CheckoutStatus.CANCELLED
+                || session.getStatus() == CheckoutStatus.FAILED) {
+            payment.setGatewayPaymentId(gatewayPaymentId);
+            payment.setLastGatewayStatus("captured");
+            payment.setStatus(PaymentStatus.CAPTURED);
+            payment.setCapturedAt(Instant.now());
+            paymentRepository.save(payment);
+            paymentLedgerService.recordEvent(
+                    payment,
+                    "RAZORPAY_WEBHOOK",
+                    "CAPTURE_AFTER_EXPIRY",
+                    payment.getStatus(),
+                    PaymentStatus.CAPTURED,
+                    eventId,
+                    "Payment captured at gateway after session became " + session.getStatus() + "; requires refund/reconciliation"
+            );
+            return "NEEDS_RECONCILIATION: Payment captured after session " + session.getStatus();
         }
 
         finalizeCapturedPayment(session, payment, gatewayPaymentId, null, "WEBHOOK");
@@ -687,11 +745,17 @@ public class CheckoutService {
             String errorCode,
             String errorDescription,
             String eventId) {
-        Optional<Payment> payOpt = paymentRepository.findByGatewayOrderIdForUpdate(gatewayOrderId);
-        if (payOpt.isEmpty()) {
+        Optional<Payment> lookup = paymentRepository.findByGatewayOrderId(gatewayOrderId);
+        if (lookup.isEmpty()) {
             return "No internal payment found for gateway order " + gatewayOrderId;
         }
-        Payment payment = payOpt.get();
+        // Consistent lock order: CheckoutSession first, then Payment
+        CheckoutSession session = checkoutRepository
+                .findByCheckoutReferenceForUpdate(lookup.get().getCheckoutSession().getCheckoutReference())
+                .orElseThrow();
+        Payment payment = paymentRepository.findByGatewayOrderIdForUpdate(gatewayOrderId)
+                .orElseThrow();
+
         if (payment.getStatus() == PaymentStatus.CAPTURED
                 || payment.getStatus() == PaymentStatus.REFUNDED
                 || payment.getStatus() == PaymentStatus.PARTIALLY_REFUNDED) {
@@ -706,9 +770,6 @@ public class CheckoutService {
             );
             return "IGNORED_OUT_OF_ORDER";
         }
-        CheckoutSession session = checkoutRepository
-                .findByCheckoutReferenceForUpdate(payment.getCheckoutSession().getCheckoutReference())
-                .orElseThrow();
         payment.setGatewayPaymentId(gatewayPaymentId);
         markPaymentFailedInternal(
                 session,
@@ -775,6 +836,9 @@ public class CheckoutService {
 
             List<Order> childOrders = orderRepository.findByCheckoutSessionIdOrderByIdAsc(session.getId());
             for (Order child : childOrders) {
+                if (child.getStatus() == OrderStatus.CANCELLED) {
+                    continue;
+                }
                 OrderStatus prev = child.getStatus();
                 child.setStatus(OrderStatus.PLACED);
                 child.setPaymentStatus(OrderPaymentStatus.PAID);

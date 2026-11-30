@@ -602,6 +602,12 @@ public class ReportService {
             return "";
         }
         String str = String.valueOf(value);
+        if (!str.isEmpty()) {
+            char first = str.charAt(0);
+            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                str = "'" + str;
+            }
+        }
         boolean needsQuotes = str.indexOf(',') >= 0
                 || str.indexOf('"') >= 0
                 || str.indexOf('\n') >= 0
