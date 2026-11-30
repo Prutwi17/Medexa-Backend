@@ -1,5 +1,8 @@
 package com.medexa.order;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -15,6 +18,63 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     Optional<Order> findByIdAndCustomerId(Long id, Long customerId);
 
     Optional<Order> findByIdAndPharmacyId(Long id, Long pharmacyId);
+
+    long countByStatus(OrderStatus status);
+
+    long countByStatusIn(Collection<OrderStatus> statuses);
+
+    long countByPaymentStatus(OrderPaymentStatus paymentStatus);
+
+    @Query("SELECT COALESCE(SUM(o.grandTotal), 0) FROM Order o WHERE o.paymentStatus = 'PAID'")
+    BigDecimal sumPaidGrandTotal();
+
+    @Query("SELECT COALESCE(SUM(o.platformCommissionAmount), 0) FROM Order o WHERE o.paymentStatus = 'PAID' AND o.status = 'DELIVERED'")
+    BigDecimal sumDeliveredPlatformCommission();
+
+    @Query("""
+            SELECT o FROM Order o
+            WHERE o.pharmacy.id = :pharmacyId
+              AND o.status = :status
+              AND o.paymentStatus = :paymentStatus
+              AND COALESCE(o.placedAt, o.createdAt) >= :start
+              AND COALESCE(o.placedAt, o.createdAt) < :end
+            ORDER BY o.createdAt ASC
+            """)
+    List<Order> findForPayoutCalculation(
+            @Param("pharmacyId") Long pharmacyId,
+            @Param("status") OrderStatus status,
+            @Param("paymentStatus") OrderPaymentStatus paymentStatus,
+            @Param("start") Instant start,
+            @Param("end") Instant end);
+
+    @Query("""
+            SELECT o FROM Order o
+            JOIN FETCH o.pharmacy p
+            JOIN FETCH o.customer c
+            WHERE (:from IS NULL OR o.createdAt >= :from)
+              AND (:to IS NULL OR o.createdAt < :to)
+              AND (:status IS NULL OR o.status = :status)
+              AND (:pharmacyId IS NULL OR p.id = :pharmacyId)
+            ORDER BY o.createdAt DESC, o.id DESC
+            """)
+    List<Order> findOrdersForReport(
+            @Param("from") Instant from,
+            @Param("to") Instant to,
+            @Param("status") OrderStatus status,
+            @Param("pharmacyId") Long pharmacyId);
+
+    @Query("""
+            SELECT o FROM Order o
+            JOIN FETCH o.pharmacy p
+            WHERE o.status = 'DELIVERED'
+              AND o.paymentStatus = 'PAID'
+              AND (:from IS NULL OR COALESCE(o.placedAt, o.createdAt) >= :from)
+              AND (:to IS NULL OR COALESCE(o.placedAt, o.createdAt) < :to)
+            ORDER BY p.id ASC, o.createdAt DESC
+            """)
+    List<Order> findDeliveredPaidForSalesReport(
+            @Param("from") Instant from,
+            @Param("to") Instant to);
 
     @Query(
             value = """

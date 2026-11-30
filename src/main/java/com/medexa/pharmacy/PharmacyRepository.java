@@ -19,6 +19,8 @@ public interface PharmacyRepository extends JpaRepository<Pharmacy, Long> {
 
     boolean existsBySlug(String slug);
 
+    long countByVerificationStatus(VerificationStatus verificationStatus);
+
     @Query("""
             SELECT p FROM Pharmacy p
             JOIN p.user u

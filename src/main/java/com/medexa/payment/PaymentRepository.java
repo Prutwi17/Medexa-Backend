@@ -1,6 +1,9 @@
 package com.medexa.payment;
 
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -18,6 +21,25 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findByCheckoutSessionId(Long checkoutSessionId);
 
     Optional<Payment> findByGatewayOrderId(String gatewayOrderId);
+
+    long countByStatus(PaymentStatus status);
+
+    @Query("SELECT COALESCE(SUM(p.amount), 0) FROM Payment p WHERE p.status IN ('CAPTURED', 'PARTIALLY_REFUNDED')")
+    BigDecimal sumCapturedPaymentAmount();
+
+    @Query("""
+            SELECT p FROM Payment p
+            JOIN FETCH p.checkoutSession cs
+            JOIN FETCH p.customer c
+            WHERE (:from IS NULL OR p.createdAt >= :from)
+              AND (:to IS NULL OR p.createdAt < :to)
+              AND (:status IS NULL OR p.status = :status)
+            ORDER BY p.createdAt DESC, p.id DESC
+            """)
+    List<Payment> findAllForReport(
+            @Param("from") Instant from,
+            @Param("to") Instant to,
+            @Param("status") PaymentStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.gatewayOrderId = :gatewayOrderId")

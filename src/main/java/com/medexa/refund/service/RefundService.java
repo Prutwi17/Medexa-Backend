@@ -3,6 +3,8 @@ package com.medexa.refund.service;
 import com.medexa.common.exception.BadRequestException;
 import com.medexa.common.exception.BusinessRuleException;
 import com.medexa.common.exception.ResourceNotFoundException;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.order.Order;
 import com.medexa.order.OrderPaymentStatus;
 import com.medexa.order.OrderRepository;
@@ -46,6 +48,7 @@ public class RefundService {
     private final PaymentLedgerService paymentLedgerService;
     private final OrderService orderService;
     private final RazorpayGatewayClient gatewayClient;
+    private final NotificationService notificationService;
 
     @Transactional
     public RefundResponse createRefundRequest(Long customerId, Long orderId, CreateRefundRequest request) {
@@ -156,6 +159,14 @@ public class RefundService {
         refundRepository.save(refund);
 
         syncPaymentAndOrderOnRefundProcessed(payment, refund, adminUserId);
+        notificationService.sendAndEmail(
+                refund.getCustomer().getId(),
+                NotificationType.REFUND_UPDATE,
+                "Refund Processed",
+                "Your refund " + refund.getRefundReference() + " of Rs " + refund.getAmount().toPlainString() + " has been settled.",
+                "REFUND",
+                refund.getId()
+        );
         return RefundResponse.from(refund);
     }
 
@@ -192,6 +203,14 @@ public class RefundService {
                 "ADMIN",
                 "Operations Admin",
                 "Refund " + refund.getRefundReference() + " rejected: " + request.notes().trim()
+        );
+        notificationService.sendAndEmail(
+                refund.getCustomer().getId(),
+                NotificationType.REFUND_UPDATE,
+                "Refund Request Declined",
+                "Your refund request " + refund.getRefundReference() + " was declined: " + request.notes().trim(),
+                "REFUND",
+                refund.getId()
         );
         return RefundResponse.from(refund);
     }

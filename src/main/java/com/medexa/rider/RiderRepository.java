@@ -15,6 +15,8 @@ public interface RiderRepository extends JpaRepository<Rider, Long> {
 
     boolean existsByDrivingLicenseNumberIgnoreCase(String drivingLicenseNumber);
 
+    long countByVerificationStatus(VerificationStatus verificationStatus);
+
     @Query("""
             SELECT r FROM Rider r
             JOIN FETCH r.user u

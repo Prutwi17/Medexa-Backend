@@ -10,6 +10,8 @@ import com.medexa.medicine.Medicine;
 import com.medexa.medicine.MedicineClassificationRule;
 import com.medexa.medicine.MedicineRepository;
 import com.medexa.medicine.service.MedicineClassificationService;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.pharmacy.Pharmacy;
 import com.medexa.pharmacy.PharmacyLicense;
 import com.medexa.pharmacy.PharmacyLicenseRepository;
@@ -58,6 +60,7 @@ public class PrescriptionService {
     private final MedicineRepository medicineRepository;
     private final MedicineClassificationService classificationService;
     private final FileStorageService fileStorageService;
+    private final NotificationService notificationService;
 
     public record PrescriptionDocumentPayload(
             Resource resource,
@@ -291,6 +294,17 @@ public class PrescriptionService {
                             ? request.reviewNotes().trim()
                             : "Verified by registered pharmacist " + activeLicense.getPharmacistRegistrationNumber())
                         : prescription.getRejectionReason()
+        );
+
+        notificationService.sendAndEmail(
+                prescription.getCustomer().getId(),
+                NotificationType.PRESCRIPTION_REVIEWED,
+                Boolean.TRUE.equals(request.approved()) ? "Prescription Approved" : "Prescription Rejected",
+                Boolean.TRUE.equals(request.approved())
+                        ? "Your prescription #" + prescription.getId() + " has been verified by " + pharmacy.getPharmacyName() + "."
+                        : "Your prescription #" + prescription.getId() + " was rejected: " + prescription.getRejectionReason(),
+                "PRESCRIPTION",
+                prescription.getId()
         );
 
         return loadDetailedResponse(prescription);

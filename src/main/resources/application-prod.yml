@@ -2,11 +2,29 @@ spring:
   jpa:
     show-sql: false
 
+server:
+  error:
+    include-message: never
+    include-binding-errors: never
+    include-stacktrace: never
+    include-exception: false
+
+management:
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+
 springdoc:
   api-docs:
-    enabled: ${SWAGGER_ENABLED:false}
+    enabled: false
   swagger-ui:
-    enabled: ${SWAGGER_ENABLED:false}
+    enabled: false
+
+app:
+  auth:
+    cookie:
+      secure: true
 
 logging:
   level:

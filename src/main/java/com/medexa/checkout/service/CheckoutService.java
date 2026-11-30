@@ -40,6 +40,8 @@ import com.medexa.pharmacy.PharmacyDeliveryZoneRepository;
 import com.medexa.pharmacy.VerificationStatus;
 import com.medexa.prescription.service.PrescriptionService;
 import com.medexa.invoice.service.InvoiceService;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.payment.Payment;
 import com.medexa.payment.PaymentEventRepository;
 import com.medexa.payment.PaymentRepository;
@@ -97,6 +99,7 @@ public class CheckoutService {
     private final InvoiceService invoiceService;
     private final CheckoutProperties checkoutProperties;
     private final RazorpayProperties razorpayProperties;
+    private final NotificationService notificationService;
 
     private record ComputedCartPlan(
             User customer,
@@ -763,7 +766,12 @@ public class CheckoutService {
             session.setPaidAt(now);
             checkoutRepository.save(session);
 
-            couponService.incrementUsage(session.getCouponCode());
+            couponService.recordUsage(
+                    session.getCouponCode(),
+                    customerId,
+                    session,
+                    session.getDiscountAmount()
+            );
 
             List<Order> childOrders = orderRepository.findByCheckoutSessionIdOrderByIdAsc(session.getId());
             for (Order child : childOrders) {
@@ -797,7 +805,25 @@ public class CheckoutService {
                 }
 
                 invoiceService.ensureInvoiceIssued(child);
+
+                notificationService.sendAndEmail(
+                        customerId,
+                        NotificationType.ORDER_CONFIRMED,
+                        "Order Confirmed: " + child.getOrderNumber(),
+                        "Your order " + child.getOrderNumber() + " from " + child.getPharmacy().getPharmacyName() + " has been confirmed.",
+                        "ORDER",
+                        child.getId()
+                );
             }
+
+            notificationService.sendAndEmail(
+                    customerId,
+                    NotificationType.PAYMENT_CONFIRMED,
+                    "Payment Confirmed",
+                    "Payment of Rs " + session.getGrandTotal() + " for checkout " + session.getCheckoutReference() + " was captured.",
+                    "PAYMENT",
+                    session.getId()
+            );
 
             cartItemRepository.deleteByCustomerId(customerId);
         }
@@ -1003,6 +1029,7 @@ public class CheckoutService {
         CouponEvaluation couponEval = couponService.evaluate(
                 couponCode,
                 totalItemsSubtotal,
+                customerId,
                 strictMode && couponCode != null && !couponCode.isBlank()
         );
         BigDecimal totalDiscount = couponEval.discountAmount();

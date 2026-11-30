@@ -17,6 +17,8 @@ import com.medexa.medicine.dto.MedicineDtos.MedicineImageResponse;
 import com.medexa.medicine.dto.MedicineDtos.MedicineReviewRequest;
 import com.medexa.medicine.dto.MedicineDtos.MedicineUpsertRequest;
 import com.medexa.medicine.dto.MedicineDtos.PharmacyMedicineResponse;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.medicine.dto.MedicineDtos.PublicMedicineResponse;
 import com.medexa.pharmacy.Pharmacy;
 import com.medexa.pharmacy.service.PharmacyService;
@@ -42,6 +44,7 @@ public class MedicineService {
     private final PharmacyService pharmacyService;
     private final FileStorageService fileStorageService;
     private final MedicineClassificationService classificationService;
+    private final NotificationService notificationService;
 
     @Transactional(readOnly = true)
     public Page<PharmacyMedicineResponse> listOwnMedicines(
@@ -282,6 +285,27 @@ public class MedicineService {
         medicine.setReviewedBy(adminUserId);
         medicine.setReviewedAt(Instant.now());
         medicineRepository.save(medicine);
+
+        Long pharmacyOwnerId = medicine.getPharmacy().getUser().getId();
+        if (Boolean.TRUE.equals(request.approved())) {
+            notificationService.sendAndEmail(
+                    pharmacyOwnerId,
+                    NotificationType.MEDICINE_APPROVED,
+                    "Medicine Approved",
+                    "Your medicine listing '" + medicine.getName() + "' has been approved for sale.",
+                    "MEDICINE",
+                    medicine.getId()
+            );
+        } else {
+            notificationService.sendAndEmail(
+                    pharmacyOwnerId,
+                    NotificationType.MEDICINE_REJECTED,
+                    "Medicine Listing Rejected",
+                    "Your medicine listing '" + medicine.getName() + "' was rejected: " + medicine.getRejectionReason(),
+                    "MEDICINE",
+                    medicine.getId()
+            );
+        }
 
         List<MedicineImage> images = medicineImageRepository
                 .findByMedicineIdOrderByPrimaryImageDescDisplayOrderAscIdAsc(medicine.getId());

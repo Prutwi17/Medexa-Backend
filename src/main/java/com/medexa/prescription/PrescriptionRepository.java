@@ -11,6 +11,8 @@ public interface PrescriptionRepository extends JpaRepository<Prescription, Long
 
     Optional<Prescription> findByIdAndCustomerId(Long id, Long customerId);
 
+    long countByStatus(PrescriptionStatus status);
+
     @Query(
             value = """
                     SELECT p FROM Prescription p

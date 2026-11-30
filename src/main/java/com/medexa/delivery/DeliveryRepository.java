@@ -28,6 +28,24 @@ public interface DeliveryRepository extends JpaRepository<Delivery, Long> {
 
     long countByAssignedRiderIdAndStatusIn(Long riderId, Collection<DeliveryStatus> statuses);
 
+    long countByStatus(DeliveryStatus status);
+
+    long countByStatusIn(Collection<DeliveryStatus> statuses);
+
+    @Query("""
+            SELECT d FROM Delivery d
+            JOIN FETCH d.order o
+            JOIN FETCH d.pharmacy p
+            LEFT JOIN FETCH d.assignedRider r
+            LEFT JOIN FETCH r.user ru
+            WHERE (:from IS NULL OR d.createdAt >= :from)
+              AND (:to IS NULL OR d.createdAt < :to)
+            ORDER BY d.createdAt DESC, d.id DESC
+            """)
+    List<Delivery> findAllForReport(
+            @Param("from") Instant from,
+            @Param("to") Instant to);
+
     @Query("SELECT d FROM Delivery d WHERE d.status = 'ASSIGNED' AND d.assignmentExpiresAt IS NOT NULL AND d.assignmentExpiresAt < :now")
     List<Delivery> findExpiredAssignedDeliveries(@Param("now") Instant now);
 

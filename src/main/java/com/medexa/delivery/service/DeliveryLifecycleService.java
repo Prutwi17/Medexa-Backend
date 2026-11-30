@@ -22,6 +22,8 @@ import com.medexa.delivery.dto.DeliveryDtos.DeliveryEventResponse;
 import com.medexa.delivery.dto.DeliveryDtos.ReportDeliveryFailureRequest;
 import com.medexa.delivery.dto.DeliveryDtos.RiderDecisionRequest;
 import com.medexa.delivery.dto.DeliveryDtos.RiderDeliveryResponse;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.order.DeliveryAssignmentStatus;
 import com.medexa.order.Order;
 import com.medexa.order.OrderItem;
@@ -79,6 +81,7 @@ public class DeliveryLifecycleService {
     private final PrescriptionService prescriptionService;
     private final FileStorageService fileStorageService;
     private final DeliveryProperties deliveryProperties;
+    private final NotificationService notificationService;
 
     @Transactional(readOnly = true)
     public List<RiderDeliveryResponse> listActiveDeliveriesForRider(Long riderUserId) {
@@ -290,6 +293,15 @@ public class DeliveryLifecycleService {
                 "Out for doorstep delivery; OTP issued (valid until " + delivery.getOtpExpiresAt() + ")"
         );
 
+        notificationService.sendAndEmail(
+                order.getCustomer().getId(),
+                NotificationType.DELIVERY_STATUS,
+                "Order Out for Delivery",
+                "Your order " + order.getOrderNumber() + " is out for delivery. Share your 6-digit delivery OTP with the rider upon arrival.",
+                "DELIVERY",
+                delivery.getId()
+        );
+
         return toRiderResponse(delivery, rider);
     }
 
@@ -464,6 +476,15 @@ public class DeliveryLifecycleService {
             riderRepository.save(rider);
         }
 
+        notificationService.sendAndEmail(
+                order.getCustomer().getId(),
+                NotificationType.DELIVERY_STATUS,
+                "Order Delivered",
+                "Your order " + order.getOrderNumber() + " has been delivered and confirmed via OTP.",
+                "DELIVERY",
+                delivery.getId()
+        );
+
         return toRiderResponse(delivery, rider);
     }
 
@@ -522,6 +543,15 @@ public class DeliveryLifecycleService {
             rider.setAvailabilityStatus(RiderAvailabilityStatus.ONLINE);
             riderRepository.save(rider);
         }
+
+        notificationService.sendAndEmail(
+                order.getCustomer().getId(),
+                NotificationType.DELIVERY_STATUS,
+                "Delivery Exception Reported",
+                "Delivery for order " + order.getOrderNumber() + " encountered an issue: " + reason,
+                "DELIVERY",
+                delivery.getId()
+        );
 
         return toRiderResponse(delivery, rider);
     }

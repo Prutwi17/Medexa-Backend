@@ -72,4 +72,13 @@ public interface MedicineBatchRepository extends JpaRepository<MedicineBatch, Lo
     List<MedicineBatch> findExpiringOrExpiredBatches(
             @Param("pharmacyId") Long pharmacyId,
             @Param("thresholdDate") LocalDate thresholdDate);
+
+    @Query("""
+            SELECT b FROM MedicineBatch b
+            JOIN FETCH b.medicine m
+            JOIN FETCH b.pharmacy p
+            WHERE b.expiryDate <= :thresholdDate
+            ORDER BY b.expiryDate ASC, b.id ASC
+            """)
+    List<MedicineBatch> findAllExpiringOrExpiredForReport(@Param("thresholdDate") LocalDate thresholdDate);
 }
