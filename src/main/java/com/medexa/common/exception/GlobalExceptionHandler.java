@@ -8,6 +8,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -155,6 +157,20 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(error, request.getRequestURI()));
     }
 
+    @ExceptionHandler({OptimisticLockingFailureException.class, DataIntegrityViolationException.class})
+    public ResponseEntity<ApiResponse<Void>> handleConflictException(
+            Exception ex,
+            HttpServletRequest request) {
+        log.warn("Concurrency or data integrity conflict [corrId={}, path={}]: {}",
+                CorrelationIdContext.get(), request.getRequestURI(), ex.getMessage());
+        ApiError error = ApiError.of(
+                ErrorCode.CONFLICT.name(),
+                "The resource was modified or conflicted with an existing record. Please retry."
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiResponse.error(error, request.getRequestURI()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnhandledException(
             Exception ex,
@@ -171,10 +187,16 @@ public class GlobalExceptionHandler {
     }
 
     private FieldValidationError toFieldValidationError(FieldError fieldError) {
+        String field = fieldError.getField();
+        String lower = field.toLowerCase();
+        boolean sensitive = lower.contains("password")
+                || lower.contains("token")
+                || lower.contains("secret")
+                || lower.contains("signature");
         return new FieldValidationError(
-                fieldError.getField(),
+                field,
                 fieldError.getDefaultMessage(),
-                fieldError.getRejectedValue()
+                sensitive ? "***" : fieldError.getRejectedValue()
         );
     }
 }

@@ -290,7 +290,14 @@ public class AuthService {
             }
             if (user.getGoogleSub() == null) {
                 user.setGoogleSub(identity.subject());
-                user.setAuthProvider(user.getPasswordHash() != null ? AuthProvider.BOTH : AuthProvider.GOOGLE);
+                if (!user.isEmailVerified()) {
+                    // Prevent pre-auth account takeover via pre-registered unverified local password
+                    user.setPasswordHash(null);
+                    user.setAuthProvider(AuthProvider.GOOGLE);
+                    refreshTokenRepository.revokeAllForUser(user.getId(), Instant.now(), "GOOGLE_UNVERIFIED_LINK");
+                } else {
+                    user.setAuthProvider(user.getPasswordHash() != null ? AuthProvider.BOTH : AuthProvider.GOOGLE);
+                }
             } else if (!user.getGoogleSub().equals(identity.subject())) {
                 throw new UnauthorizedException("Google account mismatch for this email.");
             }

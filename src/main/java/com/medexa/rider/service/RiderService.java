@@ -113,9 +113,6 @@ public class RiderService {
             rider.setCurrentLongitude(request.currentLongitude());
             rider.setLocationUpdatedAt(Instant.now());
         }
-        if (request.maxConcurrentDeliveries() != null) {
-            rider.setMaxConcurrentDeliveries(request.maxConcurrentDeliveries());
-        }
         riderRepository.save(rider);
 
         User user = rider.getUser();

@@ -77,8 +77,13 @@ public class OrderService {
             return loadFullOrder(order, false);
         }
 
-        boolean allowed = order.getStatus() == OrderStatus.PAYMENT_PENDING
-                || order.getStatus() == OrderStatus.PLACED
+        if (order.getStatus() == OrderStatus.PAYMENT_PENDING) {
+            throw new BusinessRuleException(
+                    "Orders awaiting payment cannot be cancelled individually. Cancel the checkout session instead."
+            );
+        }
+
+        boolean allowed = order.getStatus() == OrderStatus.PLACED
                 || order.getStatus() == OrderStatus.PHARMACY_ACCEPTED
                 || order.getStatus() == OrderStatus.PREPARING;
         if (!allowed) {

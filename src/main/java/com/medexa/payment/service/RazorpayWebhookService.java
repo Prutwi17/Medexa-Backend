@@ -13,7 +13,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -27,6 +30,7 @@ public class RazorpayWebhookService {
     private final CheckoutService checkoutService;
     private final RefundService refundService;
     private final ObjectMapper objectMapper;
+    private final PlatformTransactionManager transactionManager;
 
     @Transactional
     public WebhookDispatchResult processWebhook(String rawBody, String signature, String headerEventId) {
@@ -142,10 +146,16 @@ public class RazorpayWebhookService {
             webhookEventRepository.save(eventRecord);
             return new WebhookDispatchResult(eventId, eventType, result);
         } catch (RuntimeException ex) {
-            eventRecord.setProcessingStatus(WebhookProcessingStatus.FAILED);
-            eventRecord.setProcessingNotes(truncate(ex.getMessage(), 500));
-            eventRecord.setProcessedAt(Instant.now());
-            webhookEventRepository.save(eventRecord);
+            Long eventRecordId = eventRecord.getId();
+            String failureMsg = truncate(ex.getMessage(), 500);
+            TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+            txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            txTemplate.executeWithoutResult(status -> webhookEventRepository.findById(eventRecordId).ifPresent(rec -> {
+                rec.setProcessingStatus(WebhookProcessingStatus.FAILED);
+                rec.setProcessingNotes(failureMsg);
+                rec.setProcessedAt(Instant.now());
+                webhookEventRepository.save(rec);
+            }));
             throw ex;
         }
     }

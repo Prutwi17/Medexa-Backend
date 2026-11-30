@@ -7,18 +7,12 @@ public final class ClientIpResolver {
     private ClientIpResolver() {
     }
 
+    /**
+     * Resolves the client IP from {@code HttpServletRequest.getRemoteAddr()}.
+     * Proxy headers should only be honored via Spring's {@code server.forward-headers-strategy}
+     * with trusted proxy configuration, never by blindly trusting arbitrary client headers.
+     */
     public static String resolve(HttpServletRequest request) {
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.isBlank()) {
-            String firstIp = forwardedFor.split(",")[0].trim();
-            if (!firstIp.isEmpty()) {
-                return firstIp;
-            }
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return realIp.trim();
-        }
         return request.getRemoteAddr();
     }
 }

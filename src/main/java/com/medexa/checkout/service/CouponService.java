@@ -125,7 +125,7 @@ public class CouponService {
         if (code == null || code.isBlank()) {
             return;
         }
-        couponRepository.findByCodeIgnoreCase(code.trim()).ifPresent(coupon -> {
+        couponRepository.findByCodeIgnoreCaseForUpdate(code.trim()).ifPresent(coupon -> {
             coupon.setUsedCount((coupon.getUsedCount() != null ? coupon.getUsedCount() : 0) + 1);
             Coupon savedCoupon = couponRepository.save(coupon);
 

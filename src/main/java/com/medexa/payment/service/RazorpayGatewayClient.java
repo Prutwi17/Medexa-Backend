@@ -1,7 +1,9 @@
 package com.medexa.payment.service;
 
 import com.medexa.checkout.config.RazorpayProperties;
+import com.medexa.common.exception.BadRequestException;
 import com.medexa.common.exception.BusinessRuleException;
+import jakarta.annotation.PostConstruct;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -9,8 +11,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -21,9 +26,15 @@ import tools.jackson.databind.ObjectMapper;
 public class RazorpayGatewayClient {
 
     private static final String RAZORPAY_API_BASE = "https://api.razorpay.com/v1";
+    private static final Pattern SAFE_GATEWAY_ID = Pattern.compile("^[A-Za-z0-9_]{6,80}$");
 
     private final RazorpayProperties razorpayProperties;
     private final ObjectMapper objectMapper;
+    private final Environment environment;
+
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
 
     public record GatewayOrderResult(String orderId, long amountPaise, String currency, boolean remoteCreated) {
     }
@@ -33,12 +44,22 @@ public class RazorpayGatewayClient {
             String orderId,
             String status,
             long amountPaise,
+            String currency,
             String errorCode,
             String errorDescription
     ) {
     }
 
     public record GatewayRefundResult(String refundId, String status, long amountPaise) {
+    }
+
+    @PostConstruct
+    void validateProdConfiguration() {
+        if (environment.acceptsProfiles(Profiles.of("prod")) && !isLiveGatewayConfigured()) {
+            throw new IllegalStateException(
+                    "Razorpay live/test credentials must be configured when running with the 'prod' profile."
+            );
+        }
     }
 
     public boolean isLiveGatewayConfigured() {
@@ -83,15 +104,15 @@ public class RazorpayGatewayClient {
     }
 
     public GatewayPaymentSnapshot fetchPayment(String razorpayPaymentId) {
+        String safeId = validateGatewayId(razorpayPaymentId, "Razorpay payment ID");
         if (!isLiveGatewayConfigured()) {
-            return new GatewayPaymentSnapshot(razorpayPaymentId, null, "captured", 0L, null, null);
+            return new GatewayPaymentSnapshot(safeId, null, "captured", 0L, "INR", null, null);
         }
 
         try {
-            HttpResponse<String> response = sendRequest("GET", "/payments/" + razorpayPaymentId, null);
+            HttpResponse<String> response = sendRequest("GET", "/payments/" + safeId, null);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.warn("Razorpay fetch payment {} returned HTTP {}: {}",
-                        razorpayPaymentId, response.statusCode(), response.body());
+                log.warn("Razorpay fetch payment {} returned HTTP {}", safeId, response.statusCode());
                 throw new BusinessRuleException("Could not verify payment status from Razorpay gateway.");
             }
             JsonNode json = objectMapper.readTree(response.body());
@@ -104,12 +125,13 @@ public class RazorpayGatewayClient {
     }
 
     public GatewayPaymentSnapshot fetchLatestPaymentForOrder(String razorpayOrderId) {
+        String safeOrderId = validateGatewayId(razorpayOrderId, "Razorpay order ID");
         if (!isLiveGatewayConfigured()) {
             return null;
         }
 
         try {
-            HttpResponse<String> response = sendRequest("GET", "/orders/" + razorpayOrderId + "/payments", null);
+            HttpResponse<String> response = sendRequest("GET", "/orders/" + safeOrderId + "/payments", null);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return null;
             }
@@ -126,7 +148,7 @@ public class RazorpayGatewayClient {
             }
             return toPaymentSnapshot(chosen);
         } catch (Exception ex) {
-            log.warn("Unable to inspect Razorpay order payments for {}: {}", razorpayOrderId, ex.getMessage());
+            log.warn("Unable to inspect Razorpay order payments for {}: {}", safeOrderId, ex.getMessage());
             return null;
         }
     }
@@ -136,6 +158,7 @@ public class RazorpayGatewayClient {
             long amountPaise,
             String refundReference,
             String reason) {
+        String safePaymentId = validateGatewayId(razorpayPaymentId, "Razorpay payment ID");
         if (!isLiveGatewayConfigured()) {
             return new GatewayRefundResult("rfnd_" + refundReference.toLowerCase(), "processed", amountPaise);
         }
@@ -149,7 +172,7 @@ public class RazorpayGatewayClient {
             ));
             HttpResponse<String> response = sendRequest(
                     "POST",
-                    "/payments/" + razorpayPaymentId + "/refund",
+                    "/payments/" + safePaymentId + "/refund",
                     body
             );
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -169,12 +192,20 @@ public class RazorpayGatewayClient {
         }
     }
 
+    private String validateGatewayId(String id, String label) {
+        if (id == null || !SAFE_GATEWAY_ID.matcher(id.trim()).matches()) {
+            throw new BadRequestException("Invalid " + label + " format.");
+        }
+        return id.trim();
+    }
+
     private GatewayPaymentSnapshot toPaymentSnapshot(JsonNode json) {
         return new GatewayPaymentSnapshot(
                 json.path("id").asText(null),
                 json.path("order_id").asText(null),
                 json.path("status").asText(null),
                 json.path("amount").asLong(0L),
+                json.path("currency").asText(null),
                 json.path("error_code").asText(null),
                 json.path("error_description").asText(null)
         );
@@ -185,9 +216,6 @@ public class RazorpayGatewayClient {
                 (razorpayProperties.getKeyId() + ":" + razorpayProperties.getKeySecret())
                         .getBytes(StandardCharsets.UTF_8)
         );
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(RAZORPAY_API_BASE + path))
                 .timeout(Duration.ofSeconds(8))
@@ -198,6 +226,6 @@ public class RazorpayGatewayClient {
         } else {
             builder.GET();
         }
-        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 }
