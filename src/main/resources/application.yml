@@ -155,6 +155,8 @@ app:
     reservation-ttl-minutes: ${CHECKOUT_RESERVATION_TTL_MINUTES:15}
     tax-rate-percent: ${CHECKOUT_TAX_RATE_PERCENT:5.00}
     platform-commission-percent: ${CHECKOUT_COMMISSION_PERCENT:10.00}
+  payout:
+    default-commission-percent: ${PAYOUT_DEFAULT_COMMISSION_PERCENT:10.00}
   razorpay:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}

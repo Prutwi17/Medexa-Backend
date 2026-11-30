@@ -11,6 +11,8 @@ import com.medexa.delivery.DeliveryEventRepository;
 import com.medexa.delivery.DeliveryRepository;
 import com.medexa.delivery.DeliveryStatus;
 import com.medexa.delivery.config.DeliveryProperties;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.order.DeliveryAssignmentStatus;
 import com.medexa.order.Order;
 import com.medexa.order.OrderRepository;
@@ -56,6 +58,7 @@ public class DeliveryAssignmentService {
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final DistanceCalculator distanceCalculator;
     private final DeliveryProperties deliveryProperties;
+    private final NotificationService notificationService;
 
     @Transactional
     public Delivery initiateOrRetryAssignment(Long orderId) {
@@ -380,6 +383,23 @@ public class DeliveryAssignmentService {
                     .notes("Rider " + rider.getUser().getFullName() + " assigned for pickup")
                     .build());
         }
+
+        notificationService.sendAndEmail(
+                rider.getUser().getId(),
+                NotificationType.DELIVERY_ASSIGNED,
+                "New Delivery Assignment",
+                "You have been assigned delivery " + delivery.getDeliveryReference() + " for order " + order.getOrderNumber() + ".",
+                "DELIVERY",
+                delivery.getId()
+        );
+        notificationService.sendAndEmail(
+                order.getCustomer().getId(),
+                NotificationType.DELIVERY_ASSIGNED,
+                "Rider Assigned",
+                "Rider " + rider.getUser().getFullName() + " has been assigned to deliver order " + order.getOrderNumber() + ".",
+                "DELIVERY",
+                delivery.getId()
+        );
 
         return delivery;
     }

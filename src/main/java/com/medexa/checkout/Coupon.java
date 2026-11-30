@@ -56,6 +56,9 @@ public class Coupon extends BaseEntity {
     @Builder.Default
     private Integer usedCount = 0;
 
+    @Column(name = "max_uses_per_customer")
+    private Integer maxUsesPerCustomer;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private boolean active = true;

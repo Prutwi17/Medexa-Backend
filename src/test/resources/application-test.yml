@@ -39,6 +39,8 @@ app:
     reservation-ttl-minutes: 15
     tax-rate-percent: 5.00
     platform-commission-percent: 10.00
+  payout:
+    default-commission-percent: 10.00
   razorpay:
     key-id: rzp_test_medexa_local
     key-secret: test_razorpay_secret_key_for_hmac_verification

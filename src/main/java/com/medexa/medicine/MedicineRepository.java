@@ -2,6 +2,7 @@ package com.medexa.medicine;
 
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -15,6 +16,18 @@ public interface MedicineRepository extends JpaRepository<Medicine, Long> {
     boolean existsBySlug(String slug);
 
     Optional<Medicine> findByIdAndPharmacyId(Long id, Long pharmacyId);
+
+    long countByApprovalStatus(MedicineApprovalStatus approvalStatus);
+
+    long countByActiveTrueAndTotalAvailableQuantityLessThanEqual(Integer threshold);
+
+    @Query("""
+            SELECT m FROM Medicine m
+            JOIN FETCH m.pharmacy p
+            JOIN FETCH m.category c
+            ORDER BY p.pharmacyName ASC, m.name ASC
+            """)
+    List<Medicine> findAllWithRefsForReport();
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT m FROM Medicine m WHERE m.id = :id")

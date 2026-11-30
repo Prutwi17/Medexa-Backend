@@ -28,6 +28,8 @@ import com.medexa.common.exception.ErrorCode;
 import com.medexa.common.exception.ForbiddenException;
 import com.medexa.common.exception.RateLimitExceededException;
 import com.medexa.common.exception.UnauthorizedException;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.pharmacy.Pharmacy;
 import com.medexa.pharmacy.PharmacyLicense;
 import com.medexa.pharmacy.PharmacyLicenseRepository;
@@ -79,6 +81,7 @@ public class AuthService {
     private final LoginHistoryService loginHistoryService;
     private final AuthEmailService authEmailService;
     private final RefreshTokenCookieService cookieService;
+    private final NotificationService notificationService;
 
     @Transactional
     public RegistrationResponse registerCustomer(CustomerRegisterRequest request) {
@@ -100,6 +103,14 @@ public class AuthService {
         userRepository.save(user);
 
         issueEmailVerificationToken(user);
+        notificationService.send(
+                user.getId(),
+                NotificationType.REGISTRATION,
+                "Welcome to Medexa",
+                "Your customer account has been created. Please verify your email address to get started.",
+                "USER",
+                user.getId()
+        );
 
         return new RegistrationResponse(
                 UserSummaryResponse.from(user),
@@ -419,6 +430,14 @@ public class AuthService {
         User user = verificationToken.getUser();
         user.setEmailVerified(true);
         userRepository.save(user);
+        notificationService.send(
+                user.getId(),
+                NotificationType.EMAIL_VERIFIED,
+                "Email Verified",
+                "Your email address has been verified successfully.",
+                "USER",
+                user.getId()
+        );
     }
 
     @Transactional

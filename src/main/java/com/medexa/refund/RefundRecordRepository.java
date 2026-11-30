@@ -1,6 +1,8 @@
 package com.medexa.refund;
 
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -21,6 +23,22 @@ public interface RefundRecordRepository extends JpaRepository<RefundRecord, Long
     Optional<RefundRecord> findByIdempotencyKeyAndCustomerId(String idempotencyKey, Long customerId);
 
     boolean existsByOrderIdAndStatusIn(Long orderId, List<RefundRecordStatus> statuses);
+
+    long countByStatus(RefundRecordStatus status);
+
+    @Query("""
+            SELECT COALESCE(SUM(r.amount), 0)
+            FROM RefundRecord r
+            WHERE r.order.pharmacy.id = :pharmacyId
+              AND r.status = :status
+              AND COALESCE(r.processedAt, r.createdAt) >= :start
+              AND COALESCE(r.processedAt, r.createdAt) < :end
+            """)
+    BigDecimal sumRefundsForPharmacyInPeriod(
+            @Param("pharmacyId") Long pharmacyId,
+            @Param("status") RefundRecordStatus status,
+            @Param("start") Instant start,
+            @Param("end") Instant end);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM RefundRecord r WHERE r.id = :id")

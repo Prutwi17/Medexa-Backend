@@ -5,6 +5,8 @@ import com.medexa.admin.dto.AdminDtos.PharmacyVerificationRequest;
 import com.medexa.common.exception.BadRequestException;
 import com.medexa.common.exception.BusinessRuleException;
 import com.medexa.common.exception.ResourceNotFoundException;
+import com.medexa.notification.NotificationType;
+import com.medexa.notification.service.NotificationService;
 import com.medexa.pharmacy.Pharmacy;
 import com.medexa.pharmacy.PharmacyLicense;
 import com.medexa.pharmacy.PharmacyLicenseRepository;
@@ -31,6 +33,7 @@ public class AdminOversightService {
     private final PharmacyLicenseRepository licenseRepository;
     private final UserRepository userRepository;
     private final PharmacyService pharmacyService;
+    private final NotificationService notificationService;
 
     @Transactional(readOnly = true)
     public Page<PharmacyProfileResponse> listPharmacies(
@@ -97,6 +100,25 @@ public class AdminOversightService {
 
         userRepository.save(owner);
         pharmacyRepository.save(pharmacy);
+        if (Boolean.TRUE.equals(request.approved())) {
+            notificationService.sendAndEmail(
+                    owner.getId(),
+                    NotificationType.PHARMACY_APPROVED,
+                    "Pharmacy Approved",
+                    "Congratulations! Your pharmacy " + pharmacy.getPharmacyName() + " has been verified and is now active.",
+                    "PHARMACY",
+                    pharmacy.getId()
+            );
+        } else {
+            notificationService.sendAndEmail(
+                    owner.getId(),
+                    NotificationType.PHARMACY_REJECTED,
+                    "Pharmacy Verification Rejected",
+                    "Your pharmacy verification for " + pharmacy.getPharmacyName() + " was rejected: " + pharmacy.getRejectionReason(),
+                    "PHARMACY",
+                    pharmacy.getId()
+            );
+        }
         return pharmacyService.buildProfileResponse(pharmacy);
     }
 
