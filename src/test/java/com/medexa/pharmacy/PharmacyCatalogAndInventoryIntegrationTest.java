@@ -1,5 +1,6 @@
 package com.medexa.pharmacy;
 
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.inventory.dto.InventoryDtos.BatchAllocation;
 import com.medexa.inventory.service.InventoryService;
 import com.medexa.medicine.Medicine;
@@ -51,8 +52,12 @@ class PharmacyCatalogAndInventoryIntegrationTest {
     @Autowired
     private InventoryService inventoryService;
 
+    @Autowired
+    private PharmacyInventoryRepository pharmacyInventoryRepository;
+
     @BeforeEach
     void cleanup() {
+        pharmacyInventoryRepository.deleteAll();
         medicineRepository.deleteAll();
         pharmacyRepository.deleteAll();
         userRepository.findAll().stream()

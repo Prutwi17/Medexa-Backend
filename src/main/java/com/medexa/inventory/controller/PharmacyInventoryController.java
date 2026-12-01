@@ -7,6 +7,9 @@ import com.medexa.inventory.dto.InventoryDtos.AdjustStockRequest;
 import com.medexa.inventory.dto.InventoryDtos.BatchResponse;
 import com.medexa.inventory.dto.InventoryDtos.StockMovementResponse;
 import com.medexa.inventory.service.InventoryService;
+import com.medexa.medicine.dto.MedicineDtos.PharmacyInventoryResponse;
+import com.medexa.medicine.dto.MedicineDtos.PharmacyInventoryUpdateRequest;
+import com.medexa.medicine.dto.MedicineDtos.PharmacyInventoryUpsertRequest;
 import com.medexa.security.MedexaUserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -22,6 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,6 +40,40 @@ import org.springframework.web.bind.annotation.RestController;
 public class PharmacyInventoryController {
 
     private final InventoryService inventoryService;
+
+    @GetMapping
+    @Operation(summary = "List authenticated pharmacy's central-catalog inventory records")
+    public ApiResponse<List<PharmacyInventoryResponse>> listInventory(
+            @AuthenticationPrincipal MedexaUserPrincipal principal,
+            @RequestParam(required = false) String q,
+            Pageable pageable) {
+        Page<PharmacyInventoryResponse> page = inventoryService.listPharmacyInventory(principal.getUserId(), q, pageable);
+        return ApiResponse.paged("Pharmacy inventory fetched.", page);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Select an existing central catalog medicine and add pharmacy inventory + optional initial batch")
+    public ApiResponse<PharmacyInventoryResponse> addOrUpdateCentralInventory(
+            @AuthenticationPrincipal MedexaUserPrincipal principal,
+            @Valid @RequestBody PharmacyInventoryUpsertRequest request) {
+        return ApiResponse.ok(
+                "Pharmacy inventory saved.",
+                inventoryService.addOrUpdateCentralInventory(principal.getUserId(), request)
+        );
+    }
+
+    @PutMapping("/{inventoryId}")
+    @Operation(summary = "Update selling price, MRP, minimum stock, or active status for owned inventory")
+    public ApiResponse<PharmacyInventoryResponse> updateInventory(
+            @AuthenticationPrincipal MedexaUserPrincipal principal,
+            @PathVariable Long inventoryId,
+            @Valid @RequestBody PharmacyInventoryUpdateRequest request) {
+        return ApiResponse.ok(
+                "Pharmacy inventory updated.",
+                inventoryService.updatePharmacyInventory(principal.getUserId(), inventoryId, request)
+        );
+    }
 
     @GetMapping("/batches")
     @Operation(summary = "List pharmacy medicine batches")

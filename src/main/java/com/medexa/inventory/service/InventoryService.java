@@ -6,6 +6,8 @@ import com.medexa.common.exception.ConflictException;
 import com.medexa.common.exception.ResourceNotFoundException;
 import com.medexa.inventory.MedicineBatch;
 import com.medexa.inventory.MedicineBatchRepository;
+import com.medexa.inventory.PharmacyInventory;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.inventory.ReservationStatus;
 import com.medexa.inventory.StockMovement;
 import com.medexa.inventory.StockMovementRepository;
@@ -18,7 +20,11 @@ import com.medexa.inventory.dto.InventoryDtos.BatchAllocation;
 import com.medexa.inventory.dto.InventoryDtos.BatchResponse;
 import com.medexa.inventory.dto.InventoryDtos.StockMovementResponse;
 import com.medexa.medicine.Medicine;
+import com.medexa.medicine.MedicineApprovalStatus;
 import com.medexa.medicine.MedicineRepository;
+import com.medexa.medicine.dto.MedicineDtos.PharmacyInventoryResponse;
+import com.medexa.medicine.dto.MedicineDtos.PharmacyInventoryUpdateRequest;
+import com.medexa.medicine.dto.MedicineDtos.PharmacyInventoryUpsertRequest;
 import com.medexa.pharmacy.Pharmacy;
 import com.medexa.pharmacy.service.PharmacyService;
 import java.time.Instant;
@@ -42,6 +48,7 @@ public class InventoryService {
     private final StockReservationRepository reservationRepository;
     private final MedicineRepository medicineRepository;
     private final PharmacyService pharmacyService;
+    private final PharmacyInventoryRepository pharmacyInventoryRepository;
 
     @Transactional(readOnly = true)
     public Page<BatchResponse> listBatches(
@@ -73,11 +80,119 @@ public class InventoryService {
                 .map(StockMovementResponse::from);
     }
 
+    @Transactional(readOnly = true)
+    public Page<PharmacyInventoryResponse> listPharmacyInventory(Long userId, String query, Pageable pageable) {
+        Pharmacy pharmacy = pharmacyService.requirePharmacyByUserId(userId);
+        return pharmacyInventoryRepository.findForPharmacy(pharmacy.getId(), query, pageable)
+                .map(PharmacyInventoryResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<PharmacyInventoryResponse> listAdminInventory(Long pharmacyId, String query, Pageable pageable) {
+        return pharmacyInventoryRepository.findForAdmin(pharmacyId, query, pageable)
+                .map(PharmacyInventoryResponse::from);
+    }
+
+    @Transactional
+    public PharmacyInventoryResponse addOrUpdateCentralInventory(Long userId, PharmacyInventoryUpsertRequest request) {
+        Pharmacy pharmacy = pharmacyService.requireVerifiedActivePharmacy(userId);
+        Medicine medicine = medicineRepository.findById(request.medicineId())
+                .orElseThrow(() -> new ResourceNotFoundException("Catalog medicine not found."));
+        if (medicine.getApprovalStatus() != MedicineApprovalStatus.APPROVED || !medicine.isActive()) {
+            throw new BusinessRuleException("Only approved active catalog medicines can be stocked.");
+        }
+        if (request.sellingPrice().compareTo(request.mrpPrice()) > 0) {
+            throw new BadRequestException("Selling price cannot exceed MRP price.");
+        }
+
+        PharmacyInventory inventory = pharmacyInventoryRepository
+                .findByPharmacyIdAndMedicineId(pharmacy.getId(), medicine.getId())
+                .orElseGet(() -> PharmacyInventory.builder()
+                        .pharmacy(pharmacy)
+                        .medicine(medicine)
+                        .availableQuantity(0)
+                        .build());
+        inventory.setSellingPrice(request.sellingPrice());
+        inventory.setMrpPrice(request.mrpPrice());
+        inventory.setMinimumStock(request.minimumStock() != null ? request.minimumStock() : 10);
+        inventory.setActive(request.active() == null || request.active());
+        inventory = pharmacyInventoryRepository.save(inventory);
+
+        if (request.batchNumber() != null && !request.batchNumber().isBlank() && request.initialQuantity() != null) {
+            if (request.manufacturingDate() == null || request.expiryDate() == null) {
+                throw new BadRequestException("Manufacturing date and expiry date are required when adding an initial batch.");
+            }
+            addBatch(userId, new AddBatchRequest(
+                    medicine.getId(),
+                    request.batchNumber().trim(),
+                    request.manufacturingDate(),
+                    request.expiryDate(),
+                    request.initialQuantity(),
+                    request.purchasePrice() != null ? request.purchasePrice() : request.sellingPrice(),
+                    request.sellingPrice()
+            ));
+            inventory = pharmacyInventoryRepository.findById(inventory.getId()).orElse(inventory);
+        }
+
+        return PharmacyInventoryResponse.from(inventory);
+    }
+
+    @Transactional
+    public PharmacyInventoryResponse updatePharmacyInventory(
+            Long userId,
+            Long inventoryId,
+            PharmacyInventoryUpdateRequest request) {
+        Pharmacy pharmacy = pharmacyService.requireVerifiedActivePharmacy(userId);
+        PharmacyInventory inventory = pharmacyInventoryRepository.findByIdAndPharmacyId(inventoryId, pharmacy.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Pharmacy inventory record not found."));
+        if (request.sellingPrice().compareTo(request.mrpPrice()) > 0) {
+            throw new BadRequestException("Selling price cannot exceed MRP price.");
+        }
+        inventory.setSellingPrice(request.sellingPrice());
+        inventory.setMrpPrice(request.mrpPrice());
+        inventory.setMinimumStock(request.minimumStock());
+        inventory.setActive(request.active());
+        pharmacyInventoryRepository.save(inventory);
+        return PharmacyInventoryResponse.from(inventory);
+    }
+
     @Transactional
     public BatchResponse addBatch(Long userId, AddBatchRequest request) {
         Pharmacy pharmacy = pharmacyService.requireVerifiedActivePharmacy(userId);
-        Medicine medicine = medicineRepository.findByIdAndPharmacyId(request.medicineId(), pharmacy.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Medicine listing not found for this pharmacy."));
+        Medicine medicine = medicineRepository.findById(request.medicineId())
+                .orElseThrow(() -> new ResourceNotFoundException("Medicine listing not found."));
+        boolean ownsLegacyMedicine = medicine.getPharmacy() != null
+                && medicine.getPharmacy().getId().equals(pharmacy.getId());
+        PharmacyInventory inventory = pharmacyInventoryRepository
+                .findByPharmacyIdAndMedicineId(pharmacy.getId(), medicine.getId())
+                .orElse(null);
+
+        if (!ownsLegacyMedicine && inventory == null) {
+            if (medicine.getPharmacy() == null && medicine.getApprovalStatus() == MedicineApprovalStatus.APPROVED) {
+                inventory = pharmacyInventoryRepository.save(PharmacyInventory.builder()
+                        .pharmacy(pharmacy)
+                        .medicine(medicine)
+                        .sellingPrice(request.sellingPrice())
+                        .mrpPrice(medicine.getMrpPrice())
+                        .availableQuantity(0)
+                        .minimumStock(10)
+                        .active(true)
+                        .build());
+            } else {
+                throw new ResourceNotFoundException("Medicine listing not found for this pharmacy.");
+            }
+        }
+        if (inventory == null) {
+            inventory = pharmacyInventoryRepository.save(PharmacyInventory.builder()
+                    .pharmacy(pharmacy)
+                    .medicine(medicine)
+                    .sellingPrice(request.sellingPrice())
+                    .mrpPrice(medicine.getMrpPrice())
+                    .availableQuantity(0)
+                    .minimumStock(10)
+                    .active(true)
+                    .build());
+        }
 
         if (!request.expiryDate().isAfter(request.manufacturingDate())) {
             throw new BadRequestException("Expiry date must be after manufacturing date.");
@@ -91,6 +206,7 @@ public class InventoryService {
         MedicineBatch batch = MedicineBatch.builder()
                 .medicine(medicine)
                 .pharmacy(pharmacy)
+                .inventory(inventory)
                 .batchNumber(batchNum)
                 .manufacturingDate(request.manufacturingDate())
                 .expiryDate(request.expiryDate())
@@ -446,9 +562,19 @@ public class InventoryService {
     }
 
     private void syncMedicineTotalStock(Medicine medicine) {
-        Integer total = batchRepository.sumSellableQuantity(medicine.getId(), LocalDate.now());
-        medicine.setTotalAvailableQuantity(total != null ? total : 0);
+        LocalDate today = LocalDate.now();
+        Integer total = batchRepository.sumSellableQuantity(medicine.getId(), today);
+        int resolvedTotal = total != null ? total : 0;
+        medicine.setTotalAvailableQuantity(resolvedTotal);
         medicineRepository.save(medicine);
+
+        List<PharmacyInventory> inventories = pharmacyInventoryRepository.findByMedicineId(medicine.getId());
+        for (PharmacyInventory inv : inventories) {
+            Integer pharmacyTotal = batchRepository.sumSellableQuantityByPharmacy(
+                    medicine.getId(), inv.getPharmacy().getId(), today);
+            inv.setAvailableQuantity(pharmacyTotal != null ? pharmacyTotal : 0);
+            pharmacyInventoryRepository.save(inv);
+        }
     }
 
     private void recordMovement(

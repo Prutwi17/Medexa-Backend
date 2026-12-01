@@ -1,9 +1,11 @@
 package com.medexa.medicine.dto;
 
+import com.medexa.inventory.PharmacyInventory;
 import com.medexa.medicine.Medicine;
 import com.medexa.medicine.MedicineApprovalStatus;
 import com.medexa.medicine.MedicineClassificationRule;
 import com.medexa.medicine.MedicineImage;
+import com.medexa.pharmacy.Pharmacy;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -12,6 +14,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 public final class MedicineDtos {
@@ -27,9 +30,15 @@ public final class MedicineDtos {
             @Size(min = 2, max = 200)
             String name,
 
+            @Size(max = 200)
+            String genericName,
+
             @NotBlank(message = "Brand is required.")
             @Size(min = 1, max = 150)
             String brand,
+
+            @Size(max = 80)
+            String strength,
 
             @NotBlank(message = "Manufacturer is required.")
             @Size(min = 2, max = 180)
@@ -133,6 +142,28 @@ public final class MedicineDtos {
         }
     }
 
+    public record PharmacyOfferResponse(
+            Long inventoryId,
+            Long pharmacyId,
+            String pharmacyName,
+            String pharmacyCity,
+            BigDecimal sellingPrice,
+            BigDecimal mrpPrice,
+            Integer availableQuantity
+    ) {
+        public static PharmacyOfferResponse from(PharmacyInventory inv) {
+            return new PharmacyOfferResponse(
+                    inv.getId(),
+                    inv.getPharmacy().getId(),
+                    inv.getPharmacy().getPharmacyName(),
+                    inv.getPharmacy().getCity(),
+                    inv.getSellingPrice(),
+                    inv.getMrpPrice(),
+                    inv.getAvailableQuantity()
+            );
+        }
+    }
+
     public record PharmacyMedicineResponse(
             Long id,
             Long categoryId,
@@ -140,8 +171,10 @@ public final class MedicineDtos {
             Long pharmacyId,
             String pharmacyName,
             String name,
+            String genericName,
             String slug,
             String brand,
+            String strength,
             String manufacturer,
             String composition,
             String dosageForm,
@@ -161,15 +194,18 @@ public final class MedicineDtos {
             Instant updatedAt
     ) {
         public static PharmacyMedicineResponse from(Medicine m, List<MedicineImage> images) {
+            Pharmacy ph = m.getPharmacy();
             return new PharmacyMedicineResponse(
                     m.getId(),
                     m.getCategory().getId(),
                     m.getCategory().getName(),
-                    m.getPharmacy().getId(),
-                    m.getPharmacy().getPharmacyName(),
+                    ph != null ? ph.getId() : null,
+                    ph != null ? ph.getPharmacyName() : "Central Catalog",
                     m.getName(),
+                    m.getGenericName(),
                     m.getSlug(),
                     m.getBrand(),
+                    m.getStrength(),
                     m.getManufacturer(),
                     m.getComposition(),
                     m.getDosageForm(),
@@ -194,8 +230,10 @@ public final class MedicineDtos {
     public record PublicMedicineResponse(
             Long id,
             String name,
+            String genericName,
             String slug,
             String brand,
+            String strength,
             String manufacturer,
             String composition,
             String dosageForm,
@@ -219,16 +257,25 @@ public final class MedicineDtos {
             String pharmacySlug,
             String pharmacyCity,
             String primaryImageUrl,
-            List<MedicineImageResponse> images
+            List<MedicineImageResponse> images,
+            List<PharmacyOfferResponse> pharmacyOffers
     ) {
         public static PublicMedicineResponse from(Medicine m, List<MedicineImage> images) {
-            return from(m, images, null);
+            return from(m, images, null, List.of());
         }
 
         public static PublicMedicineResponse from(
                 Medicine m,
                 List<MedicineImage> images,
                 MedicineClassificationRule rule) {
+            return from(m, images, rule, List.of());
+        }
+
+        public static PublicMedicineResponse from(
+                Medicine m,
+                List<MedicineImage> images,
+                MedicineClassificationRule rule,
+                List<PharmacyOfferResponse> offers) {
             List<MedicineImageResponse> imageDtos = images.stream().map(MedicineImageResponse::from).toList();
             String primaryUrl = imageDtos.stream()
                     .filter(MedicineImageResponse::primaryImage)
@@ -243,11 +290,20 @@ public final class MedicineDtos {
             Integer maxUnits = rule != null ? rule.getMaxUnitsPerOrder() : (m.isPrescriptionRequired() ? 30 : 50);
             String warning = rule != null ? rule.getWarningText() : null;
 
+            Pharmacy ph = m.getPharmacy();
+            PharmacyOfferResponse bestOffer = offers.isEmpty() ? null : offers.get(0);
+            Long pharmacyId = ph != null ? ph.getId() : (bestOffer != null ? bestOffer.pharmacyId() : null);
+            String pharmacyName = ph != null ? ph.getPharmacyName() : (bestOffer != null ? bestOffer.pharmacyName() : "Verified Partner Pharmacy");
+            String pharmacySlug = ph != null ? ph.getSlug() : "";
+            String pharmacyCity = ph != null ? ph.getCity() : (bestOffer != null ? bestOffer.pharmacyCity() : "");
+
             return new PublicMedicineResponse(
                     m.getId(),
                     m.getName(),
+                    m.getGenericName(),
                     m.getSlug(),
                     m.getBrand(),
+                    m.getStrength(),
                     m.getManufacturer(),
                     m.getComposition(),
                     m.getDosageForm(),
@@ -266,13 +322,106 @@ public final class MedicineDtos {
                     m.getCategory().getId(),
                     m.getCategory().getName(),
                     m.getCategory().getSlug(),
-                    m.getPharmacy().getId(),
-                    m.getPharmacy().getPharmacyName(),
-                    m.getPharmacy().getSlug(),
-                    m.getPharmacy().getCity(),
+                    pharmacyId,
+                    pharmacyName,
+                    pharmacySlug,
+                    pharmacyCity,
                     primaryUrl,
-                    imageDtos
+                    imageDtos,
+                    offers
             );
         }
+    }
+
+    public record PharmacyInventoryUpsertRequest(
+            @NotNull(message = "Medicine ID is required.")
+            Long medicineId,
+
+            @NotNull(message = "Selling price is required.")
+            @DecimalMin(value = "0.01", message = "Selling price must be greater than zero.")
+            BigDecimal sellingPrice,
+
+            @NotNull(message = "MRP price is required.")
+            @DecimalMin(value = "0.01", message = "MRP price must be greater than zero.")
+            BigDecimal mrpPrice,
+
+            @Min(0)
+            Integer minimumStock,
+
+            Boolean active,
+
+            @Size(max = 100)
+            String batchNumber,
+
+            LocalDate manufacturingDate,
+
+            LocalDate expiryDate,
+
+            @Min(1)
+            Integer initialQuantity,
+
+            @DecimalMin(value = "0.01")
+            BigDecimal purchasePrice
+    ) {
+    }
+
+    public record PharmacyInventoryUpdateRequest(
+            @NotNull @DecimalMin("0.01") BigDecimal sellingPrice,
+            @NotNull @DecimalMin("0.01") BigDecimal mrpPrice,
+            @NotNull @Min(0) Integer minimumStock,
+            @NotNull Boolean active
+    ) {
+    }
+
+    public record PharmacyInventoryResponse(
+            Long id,
+            Long pharmacyId,
+            String pharmacyName,
+            Long medicineId,
+            String medicineName,
+            String genericName,
+            String brand,
+            String strength,
+            String packSize,
+            String categoryName,
+            BigDecimal sellingPrice,
+            BigDecimal mrpPrice,
+            Integer availableQuantity,
+            Integer minimumStock,
+            boolean active,
+            boolean prescriptionRequired,
+            Instant updatedAt
+    ) {
+        public static PharmacyInventoryResponse from(PharmacyInventory pi) {
+            Medicine m = pi.getMedicine();
+            return new PharmacyInventoryResponse(
+                    pi.getId(),
+                    pi.getPharmacy().getId(),
+                    pi.getPharmacy().getPharmacyName(),
+                    m.getId(),
+                    m.getName(),
+                    m.getGenericName(),
+                    m.getBrand(),
+                    m.getStrength(),
+                    m.getPackSize(),
+                    m.getCategory().getName(),
+                    pi.getSellingPrice(),
+                    pi.getMrpPrice(),
+                    pi.getAvailableQuantity(),
+                    pi.getMinimumStock(),
+                    pi.isActive(),
+                    m.isPrescriptionRequired(),
+                    pi.getUpdatedAt()
+            );
+        }
+    }
+
+    public record CsvImportResultResponse(
+            int totalRows,
+            int importedCount,
+            int skippedDuplicatesCount,
+            int errorCount,
+            List<String> errors
+    ) {
     }
 }

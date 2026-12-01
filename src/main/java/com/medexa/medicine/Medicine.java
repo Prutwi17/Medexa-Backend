@@ -28,8 +28,8 @@ import lombok.Setter;
 @Table(name = "medicines")
 public class Medicine extends BaseEntity {
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "pharmacy_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "pharmacy_id")
     private Pharmacy pharmacy;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -39,11 +39,17 @@ public class Medicine extends BaseEntity {
     @Column(name = "name", nullable = false, length = 200)
     private String name;
 
+    @Column(name = "generic_name", length = 200)
+    private String genericName;
+
     @Column(name = "slug", nullable = false, unique = true, length = 230)
     private String slug;
 
     @Column(name = "brand", nullable = false, length = 150)
     private String brand;
+
+    @Column(name = "strength", length = 80)
+    private String strength;
 
     @Column(name = "manufacturer", nullable = false, length = 180)
     private String manufacturer;

@@ -12,6 +12,8 @@ import com.medexa.cart.dto.CartDtos.UpdateCartItemRequest;
 import com.medexa.common.exception.BadRequestException;
 import com.medexa.common.exception.BusinessRuleException;
 import com.medexa.common.exception.ResourceNotFoundException;
+import com.medexa.inventory.PharmacyInventory;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.medicine.Medicine;
 import com.medexa.medicine.MedicineApprovalStatus;
 import com.medexa.medicine.MedicineClassificationRule;
@@ -52,6 +54,7 @@ public class CartService {
     private final PharmacyDeliveryZoneRepository deliveryZoneRepository;
     private final MedicineClassificationService classificationService;
     private final PrescriptionService prescriptionService;
+    private final PharmacyInventoryRepository pharmacyInventoryRepository;
 
     @Transactional
     public CartSummaryResponse getCart(Long customerId, Long addressId) {
@@ -79,11 +82,12 @@ public class CartService {
 
         validateQuantityLimits(medicine, rule, targetQuantity);
 
+        Pharmacy dispensingPharmacy = resolveDispensingPharmacy(medicine);
         Prescription attachedPrescription = existingOpt.map(CartItem::getPrescription).orElse(null);
         if (request.prescriptionId() != null) {
             attachedPrescription = prescriptionService.requireOwnedPrescription(customerId, request.prescriptionId());
             if (attachedPrescription.getPharmacy() != null
-                    && !attachedPrescription.getPharmacy().getId().equals(medicine.getPharmacy().getId())) {
+                    && !attachedPrescription.getPharmacy().getId().equals(dispensingPharmacy.getId())) {
                 throw new BusinessRuleException("Selected prescription belongs to a different pharmacy.");
             }
         }
@@ -91,7 +95,7 @@ public class CartService {
         CartItem item = existingOpt.orElseGet(() -> CartItem.builder()
                 .customer(customer)
                 .medicine(medicine)
-                .pharmacy(medicine.getPharmacy())
+                .pharmacy(dispensingPharmacy)
                 .build());
         item.setQuantity(targetQuantity);
         item.setPrescription(attachedPrescription);
@@ -332,6 +336,18 @@ public class CartService {
         return addressRepository.findByCustomerIdAndDefaultAddressTrue(customerId).orElse(null);
     }
 
+    private Pharmacy resolveDispensingPharmacy(Medicine medicine) {
+        if (medicine.getPharmacy() != null) {
+            return medicine.getPharmacy();
+        }
+        return pharmacyInventoryRepository.findActiveOffersForMedicine(medicine.getId())
+                .stream()
+                .filter(inv -> inv.getAvailableQuantity() > 0)
+                .map(PharmacyInventory::getPharmacy)
+                .findFirst()
+                .orElseThrow(() -> new BusinessRuleException("No active verified pharmacy currently stocks this medicine."));
+    }
+
     private void validateMedicineOrderable(Medicine medicine) {
         if (!isMedicineActiveAndApproved(medicine)) {
             throw new BusinessRuleException("This medicine is not available from an active verified pharmacy.");
@@ -339,11 +355,18 @@ public class CartService {
     }
 
     private boolean isMedicineActiveAndApproved(Medicine m) {
-        return m.getApprovalStatus() == MedicineApprovalStatus.APPROVED
-                && m.isActive()
-                && m.getCategory().isActive()
-                && m.getPharmacy().getVerificationStatus() == VerificationStatus.APPROVED
-                && m.getPharmacy().getUser().getAccountStatus() == AccountStatus.ACTIVE;
+        if (m.getApprovalStatus() != MedicineApprovalStatus.APPROVED
+                || !m.isActive()
+                || !m.getCategory().isActive()) {
+            return false;
+        }
+        if (m.getPharmacy() != null) {
+            return m.getPharmacy().getVerificationStatus() == VerificationStatus.APPROVED
+                    && m.getPharmacy().getUser().getAccountStatus() == AccountStatus.ACTIVE;
+        }
+        return pharmacyInventoryRepository.findActiveOffersForMedicine(m.getId())
+                .stream()
+                .anyMatch(inv -> inv.getAvailableQuantity() > 0);
     }
 
     private void validateQuantityLimits(
