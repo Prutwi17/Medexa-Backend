@@ -56,11 +56,11 @@ public class DevCatalogSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (categoryRepository.count() > 0 || medicineRepository.count() > 0) {
+        if (categoryRepository.count() >= 8 && medicineRepository.count() >= 16) {
             return;
         }
 
-        log.info("[DEV-SEED] Initializing sample development medicine catalog...");
+        log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines)...");
 
         User pharmaOwner = userRepository.findByEmailIgnoreCase("dev-pharmacy@medexa.local")
                 .orElseGet(() -> userRepository.save(User.builder()
@@ -120,6 +120,8 @@ public class DevCatalogSeeder implements ApplicationRunner {
         Category cardiac = saveCat("Cardiac & BP", "cardiac-bp", "Cardiovascular and blood pressure support", 4);
         Category vitamins = saveCat("Vitamins & Nutrition", "vitamins-nutrition", "Daily supplements and immunity", 5);
         Category respiratory = saveCat("Respiratory & Allergy", "respiratory-allergy", "Antihistamines and cold relief", 6);
+        Category digestive = saveCat("Digestive Care", "digestive-care", "Acidity, gut health, and digestive relief", 7);
+        Category dermatology = saveCat("Skin & Dermatology", "skin-dermatology", "Topical creams, antiseptics, and skin care", 8);
 
         seedMed(pharmacy, pain, "Dolo 650 Tablet (Sample)", "Paracetamol", "dolo-650-sample", "Micro Labs", "650 mg",
                 "Micro Labs Ltd", "Paracetamol IP 650 mg", "Tablet", "Strip of 15 Tablets",
@@ -181,7 +183,27 @@ public class DevCatalogSeeder implements ApplicationRunner {
                 "Sample WHO-formula oral rehydration salts.",
                 "22.00", "20.00", false, "OTC", 150, "DEV-B012");
 
-        log.info("[DEV-SEED] Seeded 6 categories and 12 sample catalog medicines with active inventory.");
+        seedMed(pharmacy, digestive, "Digene Antacid Gel Mint (Sample)", "Magnesium Hydroxide + Simethicone", "digene-gel-sample", "Abbott", "200 ml",
+                "Abbott India Ltd", "Dried Aluminium Hydroxide + Magnesium Hydroxide + Simethicone", "Syrup", "Bottle of 200 ml",
+                "Fast relief from acidity, heartburn, and indigestion.",
+                "135.00", "118.00", false, "OTC", 90, "DEV-B013");
+
+        seedMed(pharmacy, digestive, "Gelusil MPS Chewable (Sample)", "Aluminium + Magnesium Hydroxide", "gelusil-mps-sample", "Pfizer", "Standard",
+                "Pfizer Limited", "Activated Dimethicone + Magnesium Hydroxide + Aluminium Hydroxide", "Tablet", "Strip of 15 Tablets",
+                "Chewable antacid tablets for gas and acidity relief.",
+                "32.00", "28.00", false, "OTC", 100, "DEV-B014");
+
+        seedMed(pharmacy, dermatology, "Betadine 5% Ointment (Sample)", "Povidone-Iodine", "betadine-ointment-sample", "Win-Medicare", "5% w/w",
+                "Win-Medicare Pvt Ltd", "Povidone-Iodine IP 5% w/w", "Ointment", "Tube of 20 g",
+                "Broad-spectrum antiseptic ointment for minor cuts and wounds.",
+                "115.00", "102.00", false, "OTC", 75, "DEV-B015");
+
+        seedMed(pharmacy, dermatology, "Soframycin Skin Cream (Sample)", "Framycetin Sulphate", "soframycin-cream-sample", "Encube", "1% w/w",
+                "Encube Ethicals", "Framycetin Sulphate IP 1% w/w", "Cream", "Tube of 30 g",
+                "Topical antibacterial cream for minor skin infections and burns.",
+                "62.00", "55.00", false, "OTC", 85, "DEV-B016");
+
+        log.info("[DEV-SEED] Seeded 8 categories and 16 sample catalog medicines with active inventory.");
     }
 
     private Category saveCat(String name, String slug, String desc, int order) {
