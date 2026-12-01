@@ -7,6 +7,7 @@ import com.medexa.checkout.CheckoutSessionRepository;
 import com.medexa.checkout.service.RazorpaySignatureUtils;
 import com.medexa.customer.CustomerProfileRepository;
 import com.medexa.customer.RecentlyViewedMedicineRepository;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.invoice.InvoiceRepository;
 import com.medexa.medicine.MedicineRepository;
 import com.medexa.order.OrderItemRepository;
@@ -137,6 +138,9 @@ class RiderAndDeliveryIntegrationTest {
     private MedicineRepository medicineRepository;
 
     @Autowired
+    private PharmacyInventoryRepository pharmacyInventoryRepository;
+
+    @Autowired
     private CategoryRepository categoryRepository;
 
     @Autowired
@@ -168,6 +172,7 @@ class RiderAndDeliveryIntegrationTest {
         prescriptionRepository.deleteAll();
         addressRepository.deleteAll();
         customerProfileRepository.deleteAll();
+        pharmacyInventoryRepository.deleteAll();
         medicineRepository.deleteAll();
         categoryRepository.deleteAll();
         pharmacyRepository.deleteAll();

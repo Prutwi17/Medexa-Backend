@@ -14,6 +14,7 @@ import com.medexa.delivery.Delivery;
 import com.medexa.delivery.DeliveryAssignmentAttemptRepository;
 import com.medexa.delivery.DeliveryEventRepository;
 import com.medexa.delivery.DeliveryRepository;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.invoice.InvoiceRepository;
 import com.medexa.medicine.MedicineRepository;
 import com.medexa.notification.NotificationRepository;
@@ -189,6 +190,9 @@ class Phase8BusinessOpsIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private PharmacyInventoryRepository pharmacyInventoryRepository;
+
     @Value("${app.razorpay.key-secret}")
     private String razorpayKeySecret;
 
@@ -225,6 +229,7 @@ class Phase8BusinessOpsIntegrationTest {
         prescriptionRepository.deleteAll();
         addressRepository.deleteAll();
         customerProfileRepository.deleteAll();
+        pharmacyInventoryRepository.deleteAll();
         medicineRepository.deleteAll();
         categoryRepository.deleteAll();
         pharmacyRepository.deleteAll();

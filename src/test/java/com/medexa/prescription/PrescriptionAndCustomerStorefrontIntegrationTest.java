@@ -5,6 +5,7 @@ import com.medexa.cart.CartItemRepository;
 import com.medexa.common.exception.BusinessRuleException;
 import com.medexa.customer.CustomerProfileRepository;
 import com.medexa.customer.RecentlyViewedMedicineRepository;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.medicine.Medicine;
 import com.medexa.medicine.MedicineRepository;
 import com.medexa.pharmacy.PharmacyRepository;
@@ -79,6 +80,9 @@ class PrescriptionAndCustomerStorefrontIntegrationTest {
     @Autowired
     private PrescriptionService prescriptionService;
 
+    @Autowired
+    private PharmacyInventoryRepository pharmacyInventoryRepository;
+
     @BeforeEach
     void cleanup() {
         cartItemRepository.deleteAll();
@@ -88,6 +92,7 @@ class PrescriptionAndCustomerStorefrontIntegrationTest {
         prescriptionRepository.deleteAll();
         addressRepository.deleteAll();
         customerProfileRepository.deleteAll();
+        pharmacyInventoryRepository.deleteAll();
         medicineRepository.deleteAll();
         pharmacyRepository.deleteAll();
         userRepository.findAll().stream()

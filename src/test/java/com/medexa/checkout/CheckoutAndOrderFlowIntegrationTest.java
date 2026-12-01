@@ -6,6 +6,7 @@ import com.medexa.checkout.service.CheckoutService;
 import com.medexa.checkout.service.RazorpaySignatureUtils;
 import com.medexa.customer.CustomerProfileRepository;
 import com.medexa.customer.RecentlyViewedMedicineRepository;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.medicine.MedicineRepository;
 import com.medexa.order.OrderItemRepository;
 import com.medexa.order.OrderRepository;
@@ -94,6 +95,9 @@ class CheckoutAndOrderFlowIntegrationTest {
     @Autowired
     private CheckoutService checkoutService;
 
+    @Autowired
+    private PharmacyInventoryRepository pharmacyInventoryRepository;
+
     @Value("${app.razorpay.key-secret}")
     private String razorpayKeySecret;
 
@@ -111,6 +115,7 @@ class CheckoutAndOrderFlowIntegrationTest {
         prescriptionRepository.deleteAll();
         addressRepository.deleteAll();
         customerProfileRepository.deleteAll();
+        pharmacyInventoryRepository.deleteAll();
         medicineRepository.deleteAll();
         pharmacyRepository.deleteAll();
         userRepository.findAll().stream()

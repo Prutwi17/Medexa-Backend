@@ -46,6 +46,19 @@ public interface MedicineBatchRepository extends JpaRepository<MedicineBatch, Lo
             @Param("today") LocalDate today);
 
     @Query("""
+            SELECT COALESCE(SUM(b.availableQuantity), 0)
+            FROM MedicineBatch b
+            WHERE b.medicine.id = :medicineId
+              AND b.pharmacy.id = :pharmacyId
+              AND b.active = TRUE
+              AND b.expiryDate > :today
+            """)
+    Integer sumSellableQuantityByPharmacy(
+            @Param("medicineId") Long medicineId,
+            @Param("pharmacyId") Long pharmacyId,
+            @Param("today") LocalDate today);
+
+    @Query("""
             SELECT b FROM MedicineBatch b
             JOIN FETCH b.medicine m
             WHERE b.pharmacy.id = :pharmacyId

@@ -40,6 +40,7 @@ public class PublicMedicineController {
     public ApiResponse<List<PublicMedicineResponse>> search(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) String brand,
             @RequestParam(required = false) Long pharmacyId,
             @RequestParam(required = false) BigDecimal minPrice,
             @RequestParam(required = false) BigDecimal maxPrice,
@@ -47,9 +48,15 @@ public class PublicMedicineController {
             @RequestParam(required = false) Boolean prescriptionRequired,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         Page<PublicMedicineResponse> page = medicineService.searchPublicCatalog(
-                q, categoryId, pharmacyId, minPrice, maxPrice, inStockOnly, prescriptionRequired, pageable
+                q, categoryId, brand, pharmacyId, minPrice, maxPrice, inStockOnly, prescriptionRequired, pageable
         );
         return ApiResponse.paged("Catalog medicines fetched.", page);
+    }
+
+    @GetMapping("/brands")
+    @Operation(summary = "List distinct active brands in the approved medicine catalog")
+    public ApiResponse<List<String>> listBrands() {
+        return ApiResponse.ok(medicineService.listDistinctApprovedBrands());
     }
 
     @GetMapping("/classifications")

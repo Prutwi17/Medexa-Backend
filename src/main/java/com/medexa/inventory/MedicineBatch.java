@@ -34,6 +34,10 @@ public class MedicineBatch extends BaseEntity {
     @JoinColumn(name = "pharmacy_id", nullable = false)
     private Pharmacy pharmacy;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "inventory_id")
+    private PharmacyInventory inventory;
+
     @Column(name = "batch_number", nullable = false, length = 100)
     private String batchNumber;
 

@@ -40,6 +40,16 @@ public class PharmacyMedicineController {
 
     private final MedicineService medicineService;
 
+    @GetMapping("/catalog")
+    @Operation(summary = "Search approved central catalog medicines to add to pharmacy inventory")
+    public ApiResponse<List<PharmacyMedicineResponse>> searchCentralCatalog(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Long categoryId,
+            Pageable pageable) {
+        Page<PharmacyMedicineResponse> page = medicineService.searchCentralCatalogForPharmacy(q, categoryId, pageable);
+        return ApiResponse.paged("Central catalog medicines fetched.", page);
+    }
+
     @GetMapping
     @Operation(summary = "List authenticated pharmacy's medicine listings")
     public ApiResponse<List<PharmacyMedicineResponse>> list(

@@ -10,6 +10,7 @@ import com.medexa.customer.CustomerProfileRepository;
 import com.medexa.customer.RecentlyViewedMedicineRepository;
 import com.medexa.inventory.MedicineBatch;
 import com.medexa.inventory.MedicineBatchRepository;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.invoice.InvoiceRepository;
 import com.medexa.medicine.MedicineRepository;
 import com.medexa.order.OrderItemRepository;
@@ -120,6 +121,9 @@ class PaymentWebhookRefundAndInvoiceIntegrationTest {
     @Autowired
     private CheckoutSessionRepository checkoutSessionRepository;
 
+    @Autowired
+    private PharmacyInventoryRepository pharmacyInventoryRepository;
+
     @Value("${app.razorpay.key-secret}")
     private String razorpayKeySecret;
 
@@ -145,6 +149,7 @@ class PaymentWebhookRefundAndInvoiceIntegrationTest {
         prescriptionRepository.deleteAll();
         addressRepository.deleteAll();
         customerProfileRepository.deleteAll();
+        pharmacyInventoryRepository.deleteAll();
         medicineRepository.deleteAll();
         categoryRepository.deleteAll();
         pharmacyRepository.deleteAll();
