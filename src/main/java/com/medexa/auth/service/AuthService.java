@@ -90,6 +90,7 @@ public class AuthService {
             throw new ConflictException("An account with this email address already exists.");
         }
 
+        boolean verificationRequired = authProperties.isRequireEmailVerificationForLogin();
         User user = User.builder()
                 .fullName(request.fullName().trim())
                 .email(normalizedEmail)
@@ -98,23 +99,27 @@ public class AuthService {
                 .role(UserRole.CUSTOMER)
                 .accountStatus(AccountStatus.ACTIVE)
                 .authProvider(AuthProvider.LOCAL)
-                .emailVerified(false)
+                .emailVerified(!verificationRequired)
                 .build();
         userRepository.save(user);
 
-        issueEmailVerificationToken(user);
+        if (verificationRequired) {
+            issueEmailVerificationToken(user);
+        }
         notificationService.send(
                 user.getId(),
                 NotificationType.REGISTRATION,
                 "Welcome to Medexa",
-                "Your customer account has been created. Please verify your email address to get started.",
+                verificationRequired
+                        ? "Your customer account has been created. Please verify your email address to get started."
+                        : "Your customer account is active and ready to use.",
                 "USER",
                 user.getId()
         );
 
         return new RegistrationResponse(
                 UserSummaryResponse.from(user),
-                authProperties.isRequireEmailVerificationForLogin(),
+                verificationRequired,
                 false
         );
     }
