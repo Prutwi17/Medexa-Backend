@@ -16,8 +16,8 @@ public interface WishlistItemRepository extends JpaRepository<WishlistItem, Long
             SELECT w FROM WishlistItem w
             JOIN FETCH w.medicine m
             JOIN FETCH m.category c
-            JOIN FETCH m.pharmacy p
-            JOIN p.user u
+            LEFT JOIN FETCH m.pharmacy p
+            LEFT JOIN p.user u
             WHERE w.customer.id = :customerId
             ORDER BY w.createdAt DESC
             """)
