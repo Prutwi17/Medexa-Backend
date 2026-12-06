@@ -56,11 +56,11 @@ public class DevCatalogSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (categoryRepository.count() >= 8 && medicineRepository.count() >= 16) {
+        if (categoryRepository.count() >= 8 && medicineRepository.count() >= 16 && zoneRepository.count() >= 24) {
             return;
         }
 
-        log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines)...");
+        log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines, 24 Bengaluru PIN zones)...");
 
         User pharmaOwner = userRepository.findByEmailIgnoreCase("dev-pharmacy@medexa.local")
                 .orElseGet(() -> userRepository.save(User.builder()
@@ -89,30 +89,18 @@ public class DevCatalogSeeder implements ApplicationRunner {
                         .verifiedAt(Instant.now())
                         .build()));
 
-        if (zoneRepository.findByPharmacyIdOrderByZoneNameAsc(pharmacy.getId()).isEmpty()) {
-            zoneRepository.saveAll(List.of(
-                    PharmacyDeliveryZone.builder()
-                            .pharmacy(pharmacy)
-                            .zoneName("Indiranagar Central")
-                            .postalCode("560038")
-                            .city("Bengaluru")
-                            .deliveryFee(new BigDecimal("25.00"))
-                            .minOrderAmount(new BigDecimal("100.00"))
-                            .estimatedDeliveryMinutes(30)
-                            .active(true)
-                            .build(),
-                    PharmacyDeliveryZone.builder()
-                            .pharmacy(pharmacy)
-                            .zoneName("Koramangala")
-                            .postalCode("560034")
-                            .city("Bengaluru")
-                            .deliveryFee(new BigDecimal("35.00"))
-                            .minOrderAmount(new BigDecimal("150.00"))
-                            .estimatedDeliveryMinutes(40)
-                            .active(true)
-                            .build()
-            ));
-        }
+        seedZonesForRegion(pharmacy, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"),
+                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
+        seedZonesForRegion(pharmacy, "South Bengaluru", List.of("560034", "560041", "560076", "560078"),
+                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
+        seedZonesForRegion(pharmacy, "East Bengaluru", List.of("560037", "560038", "560048", "560066"),
+                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
+        seedZonesForRegion(pharmacy, "Outer East", List.of("560035", "560093", "560102", "560103"),
+                new BigDecimal("40.00"), new BigDecimal("150.00"), 45);
+        seedZonesForRegion(pharmacy, "North Bengaluru", List.of("560024", "560043", "560063", "560064"),
+                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
+        seedZonesForRegion(pharmacy, "West Bengaluru", List.of("560003", "560010", "560022", "560040"),
+                new BigDecimal("30.00"), new BigDecimal("120.00"), 35);
 
         Category pain = saveCat("Pain & Fever", "pain-fever", "Analgesics and antipyretics", 1);
         Category antibiotics = saveCat("Antibiotics & Rx", "antibiotics-rx", "Prescription anti-infective therapies", 2);
@@ -204,6 +192,30 @@ public class DevCatalogSeeder implements ApplicationRunner {
                 "62.00", "55.00", false, "OTC", 85, "DEV-B016");
 
         log.info("[DEV-SEED] Seeded 8 categories and 16 sample catalog medicines with active inventory.");
+    }
+
+    private void seedZonesForRegion(
+            Pharmacy pharmacy,
+            String zoneName,
+            List<String> postalCodes,
+            BigDecimal deliveryFee,
+            BigDecimal minOrderAmount,
+            int estimatedMinutes) {
+        for (String postalCode : postalCodes) {
+            if (zoneRepository.existsByPharmacyIdAndPostalCodeIgnoreCase(pharmacy.getId(), postalCode)) {
+                continue;
+            }
+            zoneRepository.save(PharmacyDeliveryZone.builder()
+                    .pharmacy(pharmacy)
+                    .zoneName(zoneName)
+                    .postalCode(postalCode)
+                    .city("Bengaluru")
+                    .deliveryFee(deliveryFee)
+                    .minOrderAmount(minOrderAmount)
+                    .estimatedDeliveryMinutes(estimatedMinutes)
+                    .active(true)
+                    .build());
+        }
     }
 
     private Category saveCat(String name, String slug, String desc, int order) {
