@@ -56,11 +56,11 @@ public class DevCatalogSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (categoryRepository.count() >= 8 && medicineRepository.count() >= 16 && zoneRepository.count() >= 24) {
+        if (categoryRepository.count() >= 8 && medicineRepository.count() >= 16 && zoneRepository.count() >= 25) {
             return;
         }
 
-        log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines, 24 Bengaluru PIN zones)...");
+        log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines, 25 Bengaluru PIN zones)...");
 
         User pharmaOwner = userRepository.findByEmailIgnoreCase("dev-pharmacy@medexa.local")
                 .orElseGet(() -> userRepository.save(User.builder()
@@ -91,7 +91,7 @@ public class DevCatalogSeeder implements ApplicationRunner {
 
         seedZonesForRegion(pharmacy, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"),
                 new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
-        seedZonesForRegion(pharmacy, "South Bengaluru", List.of("560034", "560041", "560076", "560078"),
+        seedZonesForRegion(pharmacy, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"),
                 new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
         seedZonesForRegion(pharmacy, "East Bengaluru", List.of("560037", "560038", "560048", "560066"),
                 new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
