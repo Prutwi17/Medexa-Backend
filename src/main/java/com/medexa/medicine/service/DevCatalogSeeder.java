@@ -12,8 +12,16 @@ import com.medexa.medicine.MedicineRepository;
 import com.medexa.pharmacy.Pharmacy;
 import com.medexa.pharmacy.PharmacyDeliveryZone;
 import com.medexa.pharmacy.PharmacyDeliveryZoneRepository;
+import com.medexa.pharmacy.PharmacyLicense;
+import com.medexa.pharmacy.PharmacyLicenseRepository;
 import com.medexa.pharmacy.PharmacyRepository;
 import com.medexa.pharmacy.VerificationStatus;
+import com.medexa.rider.Rider;
+import com.medexa.rider.RiderAvailabilityStatus;
+import com.medexa.rider.RiderDeliveryZone;
+import com.medexa.rider.RiderDeliveryZoneRepository;
+import com.medexa.rider.RiderRepository;
+import com.medexa.rider.VehicleType;
 import com.medexa.user.AccountStatus;
 import com.medexa.user.AuthProvider;
 import com.medexa.user.User;
@@ -49,13 +57,22 @@ public class DevCatalogSeeder implements ApplicationRunner {
     private final MedicineRepository medicineRepository;
     private final UserRepository userRepository;
     private final PharmacyRepository pharmacyRepository;
+    private final PharmacyLicenseRepository pharmacyLicenseRepository;
     private final PharmacyDeliveryZoneRepository zoneRepository;
     private final PharmacyInventoryRepository inventoryRepository;
     private final MedicineBatchRepository batchRepository;
+    private final RiderRepository riderRepository;
+    private final RiderDeliveryZoneRepository riderZoneRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${DEV_PHARMACY_PASSWORD:}")
     private String devPharmacyPassword;
+
+    @Value("${DEV_PARTNER_PHARMACY_PASSWORD:}")
+    private String devPartnerPharmacyPassword;
+
+    @Value("${DEV_RIDER_PASSWORD:}")
+    private String devRiderPassword;
 
     @Override
     @Transactional
@@ -69,10 +86,14 @@ public class DevCatalogSeeder implements ApplicationRunner {
             });
         }
 
-        if (categoryRepository.count() >= 8 && medicineRepository.count() >= 16 && zoneRepository.count() >= 25) {
-            return;
+        if (categoryRepository.count() < 8 || medicineRepository.count() < 16 || zoneRepository.count() < 25) {
+            seedPrimaryCatalog();
         }
 
+        ensurePartnerPharmacyAndRiders();
+    }
+
+    private void seedPrimaryCatalog() {
         log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines, 25 Bengaluru PIN zones)...");
 
         String initialPharmaPassword = (devPharmacyPassword != null && !devPharmacyPassword.isBlank())
@@ -106,18 +127,7 @@ public class DevCatalogSeeder implements ApplicationRunner {
                         .verifiedAt(Instant.now())
                         .build()));
 
-        seedZonesForRegion(pharmacy, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"),
-                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
-        seedZonesForRegion(pharmacy, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"),
-                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
-        seedZonesForRegion(pharmacy, "East Bengaluru", List.of("560037", "560038", "560048", "560066"),
-                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
-        seedZonesForRegion(pharmacy, "Outer East", List.of("560035", "560093", "560102", "560103"),
-                new BigDecimal("40.00"), new BigDecimal("150.00"), 45);
-        seedZonesForRegion(pharmacy, "North Bengaluru", List.of("560024", "560043", "560063", "560064"),
-                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
-        seedZonesForRegion(pharmacy, "West Bengaluru", List.of("560003", "560010", "560022", "560040"),
-                new BigDecimal("30.00"), new BigDecimal("120.00"), 35);
+        seedZonesForAllBengaluruRegions(pharmacy);
 
         Category pain = saveCat("Pain & Fever", "pain-fever", "Analgesics and antipyretics", 1);
         Category antibiotics = saveCat("Antibiotics & Rx", "antibiotics-rx", "Prescription anti-infective therapies", 2);
@@ -316,5 +326,226 @@ public class DevCatalogSeeder implements ApplicationRunner {
                 .sellingPrice(sellingPrice)
                 .active(true)
                 .build());
+    }
+
+    private void seedZonesForAllBengaluruRegions(Pharmacy pharmacy) {
+        seedZonesForRegion(pharmacy, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"),
+                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
+        seedZonesForRegion(pharmacy, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"),
+                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
+        seedZonesForRegion(pharmacy, "East Bengaluru", List.of("560037", "560038", "560048", "560066"),
+                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
+        seedZonesForRegion(pharmacy, "Outer East", List.of("560035", "560093", "560102", "560103"),
+                new BigDecimal("40.00"), new BigDecimal("150.00"), 45);
+        seedZonesForRegion(pharmacy, "North Bengaluru", List.of("560024", "560043", "560063", "560064"),
+                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
+        seedZonesForRegion(pharmacy, "West Bengaluru", List.of("560003", "560010", "560022", "560040"),
+                new BigDecimal("30.00"), new BigDecimal("120.00"), 35);
+    }
+
+    private void ensurePartnerPharmacyAndRiders() {
+        String partnerPwd = (devPartnerPharmacyPassword != null && !devPartnerPharmacyPassword.isBlank())
+                ? devPartnerPharmacyPassword
+                : UUID.randomUUID().toString();
+
+        User partnerUser = userRepository.findByEmailIgnoreCase("pruthibiraj568@gmail.com")
+                .orElseGet(() -> userRepository.save(User.builder()
+                        .fullName("Dr. Kavitha Nair")
+                        .email("pruthibiraj568@gmail.com")
+                        .phoneNumber("+919845056800")
+                        .passwordHash(passwordEncoder.encode(partnerPwd))
+                        .role(UserRole.PHARMACY)
+                        .accountStatus(AccountStatus.ACTIVE)
+                        .authProvider(AuthProvider.LOCAL)
+                        .emailVerified(true)
+                        .build()));
+
+        if (devPartnerPharmacyPassword != null && !devPartnerPharmacyPassword.isBlank()
+                && !passwordEncoder.matches(devPartnerPharmacyPassword, partnerUser.getPasswordHash())) {
+            partnerUser.setPasswordHash(passwordEncoder.encode(devPartnerPharmacyPassword));
+            userRepository.save(partnerUser);
+        }
+
+        Pharmacy vitalMed = pharmacyRepository.findByUserId(partnerUser.getId())
+                .orElseGet(() -> pharmacyRepository.save(Pharmacy.builder()
+                        .user(partnerUser)
+                        .pharmacyName("VitalMed Bengaluru Pharmacy")
+                        .slug("vitalmed-bengaluru-pharmacy")
+                        .contactPhone("+919845056800")
+                        .addressLine("18th Main Road, BTM 2nd Stage")
+                        .city("Bengaluru")
+                        .state("Karnataka")
+                        .postalCode("560029")
+                        .latitude(new BigDecimal("12.916600"))
+                        .longitude(new BigDecimal("77.610100"))
+                        .verificationStatus(VerificationStatus.APPROVED)
+                        .acceptingOrders(true)
+                        .verifiedAt(Instant.now())
+                        .build()));
+
+        if (!pharmacyLicenseRepository.existsByLicenseNumberIgnoreCase("KA-BLR-DL-2026-0089")
+                && pharmacyLicenseRepository.findFirstByPharmacyIdOrderByCreatedAtDesc(vitalMed.getId()).isEmpty()) {
+            pharmacyLicenseRepository.save(PharmacyLicense.builder()
+                    .pharmacy(vitalMed)
+                    .licenseNumber("KA-BLR-DL-2026-0089")
+                    .issuingAuthority("Karnataka State Drug Control Department")
+                    .pharmacistName("Dr. Kavitha Nair")
+                    .pharmacistRegistrationNumber("KSPC-44182")
+                    .expiryDate(LocalDate.now().plusYears(3))
+                    .verificationStatus(VerificationStatus.APPROVED)
+                    .reviewedAt(Instant.now())
+                    .reviewNotes("Verified Bengaluru retail pharmacy license")
+                    .build());
+        }
+
+        seedZonesForAllBengaluruRegions(vitalMed);
+
+        List<String> starterSlugs = List.of(
+                "dolo-650-sample",
+                "crocin-advance-500-sample",
+                "shelcal-500-sample",
+                "allegra-120-sample",
+                "digene-gel-sample",
+                "betadine-ointment-sample"
+        );
+        int idx = 1;
+        for (String slug : starterSlugs) {
+            int batchSeq = idx++;
+            medicineRepository.findBySlug(slug).ifPresent(med -> {
+                if (inventoryRepository.findByPharmacyIdAndMedicineId(vitalMed.getId(), med.getId()).isEmpty()) {
+                    int qty = 50;
+                    PharmacyInventory inv = inventoryRepository.save(PharmacyInventory.builder()
+                            .pharmacy(vitalMed)
+                            .medicine(med)
+                            .mrpPrice(med.getMrpPrice())
+                            .sellingPrice(med.getSellingPrice())
+                            .availableQuantity(qty)
+                            .minimumStock(10)
+                            .active(true)
+                            .build());
+                    batchRepository.save(MedicineBatch.builder()
+                            .medicine(med)
+                            .pharmacy(vitalMed)
+                            .inventory(inv)
+                            .batchNumber("VM-BLR-" + String.format("%03d", batchSeq))
+                            .manufacturingDate(LocalDate.now().minusMonths(1))
+                            .expiryDate(LocalDate.now().plusMonths(18))
+                            .initialQuantity(qty)
+                            .availableQuantity(qty)
+                            .reservedQuantity(0)
+                            .purchasePrice(med.getSellingPrice().multiply(new BigDecimal("0.75")))
+                            .sellingPrice(med.getSellingPrice())
+                            .active(true)
+                            .build());
+                    Integer total = batchRepository.sumSellableQuantity(med.getId(), LocalDate.now());
+                    med.setTotalAvailableQuantity(total != null ? total : qty);
+                    medicineRepository.save(med);
+                }
+            });
+        }
+
+        seedRider(
+                "whitefang0568@gmail.com",
+                "White Fang",
+                "+919845100568",
+                VehicleType.MOTORCYCLE,
+                "KA-01-MX-4821",
+                "Bajaj Pulsar 150",
+                "KA01-20210045821",
+                "XXXX-XXXX-4821",
+                new BigDecimal("12.935200"),
+                new BigDecimal("77.624500")
+        );
+
+        seedRider(
+                "cerebro0568@gmail.com",
+                "Yellow Flash",
+                "+919845200568",
+                VehicleType.SCOOTER,
+                "KA-03-EL-7734",
+                "TVS Jupiter 125",
+                "KA03-20220089142",
+                "XXXX-XXXX-7734",
+                new BigDecimal("12.978400"),
+                new BigDecimal("77.640800")
+        );
+    }
+
+    private void seedRider(
+            String email,
+            String fullName,
+            String phone,
+            VehicleType vehicleType,
+            String plateNumber,
+            String vehicleModel,
+            String dlNumber,
+            String idDocNumber,
+            BigDecimal lat,
+            BigDecimal lng) {
+        String riderPwd = (devRiderPassword != null && !devRiderPassword.isBlank())
+                ? devRiderPassword
+                : UUID.randomUUID().toString();
+
+        User riderUser = userRepository.findByEmailIgnoreCase(email)
+                .orElseGet(() -> userRepository.save(User.builder()
+                        .fullName(fullName)
+                        .email(email)
+                        .phoneNumber(phone)
+                        .passwordHash(passwordEncoder.encode(riderPwd))
+                        .role(UserRole.RIDER)
+                        .accountStatus(AccountStatus.ACTIVE)
+                        .authProvider(AuthProvider.LOCAL)
+                        .emailVerified(true)
+                        .build()));
+
+        if (devRiderPassword != null && !devRiderPassword.isBlank()
+                && !passwordEncoder.matches(devRiderPassword, riderUser.getPasswordHash())) {
+            riderUser.setPasswordHash(passwordEncoder.encode(devRiderPassword));
+            userRepository.save(riderUser);
+        }
+
+        Rider rider = riderRepository.findByUserId(riderUser.getId())
+                .orElseGet(() -> riderRepository.save(Rider.builder()
+                        .user(riderUser)
+                        .phoneNumber(phone)
+                        .vehicleType(vehicleType)
+                        .vehicleRegistrationNumber(plateNumber)
+                        .vehicleModel(vehicleModel)
+                        .drivingLicenseNumber(dlNumber)
+                        .identityDocumentType("AADHAAR")
+                        .identityDocumentNumber(idDocNumber)
+                        .drivingLicenseExpiry(LocalDate.now().plusYears(5))
+                        .serviceCity("Bengaluru")
+                        .verificationStatus(VerificationStatus.APPROVED)
+                        .availabilityStatus(RiderAvailabilityStatus.ONLINE)
+                        .currentLatitude(lat)
+                        .currentLongitude(lng)
+                        .locationUpdatedAt(Instant.now())
+                        .maxConcurrentDeliveries(3)
+                        .baseFeePerDelivery(new BigDecimal("40.00"))
+                        .build()));
+
+        seedRiderZones(rider, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"), 1);
+        seedRiderZones(rider, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"), 2);
+        seedRiderZones(rider, "East Bengaluru", List.of("560037", "560038", "560048", "560066"), 3);
+        seedRiderZones(rider, "Outer East", List.of("560035", "560093", "560102", "560103"), 4);
+        seedRiderZones(rider, "North Bengaluru", List.of("560024", "560043", "560063", "560064"), 5);
+        seedRiderZones(rider, "West Bengaluru", List.of("560003", "560010", "560022", "560040"), 6);
+    }
+
+    private void seedRiderZones(Rider rider, String zoneName, List<String> postalCodes, int priority) {
+        for (String pin : postalCodes) {
+            if (riderZoneRepository.existsByRiderIdAndPostalCodeIgnoreCase(rider.getId(), pin)) {
+                continue;
+            }
+            riderZoneRepository.save(RiderDeliveryZone.builder()
+                    .rider(rider)
+                    .zoneName(zoneName)
+                    .city("Bengaluru")
+                    .postalCode(pin)
+                    .priorityOrder(priority)
+                    .active(true)
+                    .build());
+        }
     }
 }
