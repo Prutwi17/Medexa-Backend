@@ -648,16 +648,14 @@ public class DevCatalogSeeder implements ApplicationRunner {
             Pharmacy vitalMed,
             Rider whiteFang,
             Rider yellowFlash) {
-        if (checkoutSessionRepository.findByCheckoutReference("DEV-CHK-1001").isPresent()) {
-            return;
-        }
-
         String customerPwd = (devCustomerPassword != null && !devCustomerPassword.isBlank())
                 ? devCustomerPassword
                 : UUID.randomUUID().toString();
 
         User customer = userRepository.findAll().stream()
-                .filter(u -> u.getRole() == UserRole.CUSTOMER)
+                .filter(u -> u.getRole() == UserRole.CUSTOMER
+                        && u.getEmail() != null
+                        && !u.getEmail().startsWith("smoke-"))
                 .findFirst()
                 .orElseGet(() -> userRepository.save(User.builder()
                         .fullName("Arjun Mehta")
@@ -685,6 +683,39 @@ public class DevCatalogSeeder implements ApplicationRunner {
                         .latitude(new BigDecimal("12.915400"))
                         .longitude(new BigDecimal("77.611200"))
                         .build()));
+
+        // Ensure any earlier dev-seeded orders are linked to this real customer
+        for (int seq = 1001; seq <= 1006; seq++) {
+            checkoutSessionRepository.findByCheckoutReference("DEV-CHK-" + seq).ifPresent(cs -> {
+                if (!cs.getCustomer().getId().equals(customer.getId())) {
+                    cs.setCustomer(customer);
+                    cs.setAddress(address);
+                    cs.setDeliveryRecipientName(customer.getFullName());
+                    checkoutSessionRepository.save(cs);
+                    for (Order ord : orderRepository.findByCheckoutSessionIdOrderByIdAsc(cs.getId())) {
+                        ord.setCustomer(customer);
+                        ord.setAddress(address);
+                        ord.setShippingRecipientName(customer.getFullName());
+                        orderRepository.save(ord);
+                        deliveryRepository.findByOrderId(ord.getId()).ifPresent(del -> {
+                            del.setCustomer(customer);
+                            del.setRecipientConfirmedName(customer.getFullName());
+                            deliveryRepository.save(del);
+                        });
+                    }
+                }
+            });
+            paymentRepository.findByPaymentReference("DEV-PAY-" + seq).ifPresent(pay -> {
+                if (!pay.getCustomer().getId().equals(customer.getId())) {
+                    pay.setCustomer(customer);
+                    paymentRepository.save(pay);
+                }
+            });
+        }
+
+        if (checkoutSessionRepository.findByCheckoutReference("DEV-CHK-1001").isPresent()) {
+            return;
+        }
 
         createPaidDeliveredOrder(1001, customer, address, centralCare, whiteFang, "dolo-650-sample", 3, "560029", 6);
         createPaidDeliveredOrder(1002, customer, address, centralCare, whiteFang, "crocin-advance-500-sample", 4, "560034", 5);
