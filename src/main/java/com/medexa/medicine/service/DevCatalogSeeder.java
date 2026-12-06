@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
@@ -53,21 +54,37 @@ public class DevCatalogSeeder implements ApplicationRunner {
     private final MedicineBatchRepository batchRepository;
     private final PasswordEncoder passwordEncoder;
 
+    @Value("${DEV_PHARMACY_PASSWORD:}")
+    private String devPharmacyPassword;
+
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        if (devPharmacyPassword != null && !devPharmacyPassword.isBlank()) {
+            userRepository.findByEmailIgnoreCase("dev-pharmacy@medexa.local").ifPresent(existing -> {
+                if (!passwordEncoder.matches(devPharmacyPassword, existing.getPasswordHash())) {
+                    existing.setPasswordHash(passwordEncoder.encode(devPharmacyPassword));
+                    userRepository.save(existing);
+                }
+            });
+        }
+
         if (categoryRepository.count() >= 8 && medicineRepository.count() >= 16 && zoneRepository.count() >= 25) {
             return;
         }
 
         log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines, 25 Bengaluru PIN zones)...");
 
+        String initialPharmaPassword = (devPharmacyPassword != null && !devPharmacyPassword.isBlank())
+                ? devPharmacyPassword
+                : UUID.randomUUID().toString();
+
         User pharmaOwner = userRepository.findByEmailIgnoreCase("dev-pharmacy@medexa.local")
                 .orElseGet(() -> userRepository.save(User.builder()
                         .fullName("Medexa Sample Pharmacy")
                         .email("dev-pharmacy@medexa.local")
                         .phoneNumber("9000000001")
-                        .passwordHash(passwordEncoder.encode(UUID.randomUUID().toString()))
+                        .passwordHash(passwordEncoder.encode(initialPharmaPassword))
                         .role(UserRole.PHARMACY)
                         .accountStatus(AccountStatus.ACTIVE)
                         .authProvider(AuthProvider.LOCAL)
