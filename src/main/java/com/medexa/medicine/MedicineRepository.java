@@ -15,6 +15,8 @@ public interface MedicineRepository extends JpaRepository<Medicine, Long> {
 
     boolean existsBySlug(String slug);
 
+    Optional<Medicine> findBySlug(String slug);
+
     boolean existsByNameIgnoreCaseAndBrandIgnoreCaseAndPackSizeIgnoreCase(
             String name, String brand, String packSize);
 
