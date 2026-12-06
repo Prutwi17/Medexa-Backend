@@ -382,6 +382,7 @@ public class PrescriptionService {
         syncExpiryIfNeeded(prescription);
 
         if (prescription.getPharmacy() != null
+                && medicine.getPharmacy() != null
                 && !prescription.getPharmacy().getId().equals(medicine.getPharmacy().getId())) {
             String msg = "Dispatch blocked: Prescription belongs to a different dispensing pharmacy.";
             recordAudit(prescription, customerId, "SYSTEM", "Compliance Guard",

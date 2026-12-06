@@ -127,7 +127,8 @@ public class CartService {
         } else if (request.prescriptionId() != null) {
             Prescription rx = prescriptionService.requireOwnedPrescription(customerId, request.prescriptionId());
             if (rx.getPharmacy() != null
-                    && !rx.getPharmacy().getId().equals(medicine.getPharmacy().getId())) {
+                    && item.getPharmacy() != null
+                    && !rx.getPharmacy().getId().equals(item.getPharmacy().getId())) {
                 throw new BusinessRuleException("Selected prescription belongs to a different pharmacy.");
             }
             item.setPrescription(rx);

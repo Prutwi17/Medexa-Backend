@@ -7,6 +7,7 @@ import com.medexa.pharmacy.PharmacyRepository;
 import com.medexa.user.User;
 import com.medexa.user.UserRepository;
 import com.medexa.user.UserRole;
+import com.medexa.wishlist.WishlistItemRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import org.junit.jupiter.api.AfterEach;
@@ -55,9 +56,13 @@ class CentralCatalogAndStorefrontIntegrationTest {
     @Autowired
     private CartItemRepository cartItemRepository;
 
+    @Autowired
+    private WishlistItemRepository wishlistItemRepository;
+
     @BeforeEach
     @AfterEach
     void cleanup() {
+        wishlistItemRepository.deleteAll();
         cartItemRepository.deleteAll();
         pharmacyInventoryRepository.deleteAll();
         medicineRepository.deleteAll();
@@ -251,6 +256,22 @@ class CentralCatalogAndStorefrontIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.pharmacyGroups[0].items[0].medicineName").value("Dolo 650 Tablet"))
                 .andExpect(jsonPath("$.data.pharmacyGroups[0].items[0].quantity").value(2));
+
+        // 12. Customer wishlists central medicine & Admin fetches inventory report (null pharmacy safe)
+        mockMvc.perform(post("/api/v1/customer/wishlist/" + medicineId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.medicine.name").value("Dolo 650 Tablet"));
+
+        mockMvc.perform(get("/api/v1/customer/wishlist")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].medicine.id").value(medicineId));
+
+        mockMvc.perform(get("/api/v1/admin/reports/inventory")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].pharmacyName").value("Central Catalog"));
     }
 
     private String signInAdmin() throws Exception {
