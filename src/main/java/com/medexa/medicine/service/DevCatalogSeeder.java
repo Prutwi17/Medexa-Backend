@@ -1,7 +1,16 @@
 package com.medexa.medicine.service;
 
+import com.medexa.address.CustomerAddress;
+import com.medexa.address.CustomerAddressRepository;
 import com.medexa.category.Category;
 import com.medexa.category.CategoryRepository;
+import com.medexa.checkout.CheckoutSession;
+import com.medexa.checkout.CheckoutSessionRepository;
+import com.medexa.checkout.CheckoutStatus;
+import com.medexa.delivery.Delivery;
+import com.medexa.delivery.DeliveryRepository;
+import com.medexa.delivery.DeliveryStatus;
+import com.medexa.delivery.ProofType;
 import com.medexa.inventory.MedicineBatch;
 import com.medexa.inventory.MedicineBatchRepository;
 import com.medexa.inventory.PharmacyInventory;
@@ -9,6 +18,16 @@ import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.medicine.Medicine;
 import com.medexa.medicine.MedicineApprovalStatus;
 import com.medexa.medicine.MedicineRepository;
+import com.medexa.order.DeliveryAssignmentStatus;
+import com.medexa.order.Order;
+import com.medexa.order.OrderItem;
+import com.medexa.order.OrderItemRepository;
+import com.medexa.order.OrderPaymentStatus;
+import com.medexa.order.OrderRepository;
+import com.medexa.order.OrderStatus;
+import com.medexa.payment.Payment;
+import com.medexa.payment.PaymentRepository;
+import com.medexa.payment.PaymentStatus;
 import com.medexa.pharmacy.Pharmacy;
 import com.medexa.pharmacy.PharmacyDeliveryZone;
 import com.medexa.pharmacy.PharmacyDeliveryZoneRepository;
@@ -16,11 +35,16 @@ import com.medexa.pharmacy.PharmacyLicense;
 import com.medexa.pharmacy.PharmacyLicenseRepository;
 import com.medexa.pharmacy.PharmacyRepository;
 import com.medexa.pharmacy.VerificationStatus;
+import com.medexa.rider.EarningStatus;
 import com.medexa.rider.Rider;
 import com.medexa.rider.RiderAvailabilityStatus;
 import com.medexa.rider.RiderDeliveryZone;
 import com.medexa.rider.RiderDeliveryZoneRepository;
+import com.medexa.rider.RiderEarning;
+import com.medexa.rider.RiderEarningRepository;
 import com.medexa.rider.RiderRepository;
+import com.medexa.rider.RiderSalaryConfig;
+import com.medexa.rider.RiderSalaryConfigRepository;
 import com.medexa.rider.VehicleType;
 import com.medexa.user.AccountStatus;
 import com.medexa.user.AuthProvider;
@@ -28,8 +52,10 @@ import com.medexa.user.User;
 import com.medexa.user.UserRepository;
 import com.medexa.user.UserRole;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -63,6 +89,14 @@ public class DevCatalogSeeder implements ApplicationRunner {
     private final MedicineBatchRepository batchRepository;
     private final RiderRepository riderRepository;
     private final RiderDeliveryZoneRepository riderZoneRepository;
+    private final RiderEarningRepository riderEarningRepository;
+    private final RiderSalaryConfigRepository riderSalaryConfigRepository;
+    private final CustomerAddressRepository customerAddressRepository;
+    private final CheckoutSessionRepository checkoutSessionRepository;
+    private final PaymentRepository paymentRepository;
+    private final OrderRepository orderRepository;
+    private final OrderItemRepository orderItemRepository;
+    private final DeliveryRepository deliveryRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${DEV_PHARMACY_PASSWORD:}")
@@ -73,6 +107,9 @@ public class DevCatalogSeeder implements ApplicationRunner {
 
     @Value("${DEV_RIDER_PASSWORD:}")
     private String devRiderPassword;
+
+    @Value("${DEV_CUSTOMER_PASSWORD:}")
+    private String devCustomerPassword;
 
     @Override
     @Transactional
@@ -392,10 +429,47 @@ public class DevCatalogSeeder implements ApplicationRunner {
                     .pharmacistName("Dr. Kavitha Nair")
                     .pharmacistRegistrationNumber("KSPC-44182")
                     .expiryDate(LocalDate.now().plusYears(3))
+                    .documentUrl("/api/v1/files/licenses/vitalmed-license.png")
                     .verificationStatus(VerificationStatus.APPROVED)
                     .reviewedAt(Instant.now())
                     .reviewNotes("Verified Bengaluru retail pharmacy license")
                     .build());
+        } else {
+            pharmacyLicenseRepository.findFirstByPharmacyIdOrderByCreatedAtDesc(vitalMed.getId()).ifPresent(lic -> {
+                if (lic.getDocumentUrl() == null || lic.getDocumentUrl().isBlank()) {
+                    lic.setDocumentUrl("/api/v1/files/licenses/vitalmed-license.png");
+                    pharmacyLicenseRepository.save(lic);
+                }
+            });
+        }
+
+        Pharmacy centralCare = pharmacyRepository.findAll().stream()
+                .filter(p -> "medexa-central-care-sample".equals(p.getSlug()))
+                .findFirst()
+                .orElse(null);
+        if (centralCare != null) {
+            if (!pharmacyLicenseRepository.existsByLicenseNumberIgnoreCase("KA-BLR-DL-2025-0014")
+                    && pharmacyLicenseRepository.findFirstByPharmacyIdOrderByCreatedAtDesc(centralCare.getId()).isEmpty()) {
+                pharmacyLicenseRepository.save(PharmacyLicense.builder()
+                        .pharmacy(centralCare)
+                        .licenseNumber("KA-BLR-DL-2025-0014")
+                        .issuingAuthority("Karnataka State Drug Control Department")
+                        .pharmacistName("Dr. Ramesh Kulkarni")
+                        .pharmacistRegistrationNumber("KSPC-39210")
+                        .expiryDate(LocalDate.now().plusYears(3))
+                        .documentUrl("/api/v1/files/licenses/central-care-license.png")
+                        .verificationStatus(VerificationStatus.APPROVED)
+                        .reviewedAt(Instant.now())
+                        .reviewNotes("Verified Bengaluru central retail pharmacy license")
+                        .build());
+            } else {
+                pharmacyLicenseRepository.findFirstByPharmacyIdOrderByCreatedAtDesc(centralCare.getId()).ifPresent(lic -> {
+                    if (lic.getDocumentUrl() == null || lic.getDocumentUrl().isBlank()) {
+                        lic.setDocumentUrl("/api/v1/files/licenses/central-care-license.png");
+                        pharmacyLicenseRepository.save(lic);
+                    }
+                });
+            }
         }
 
         seedZonesForAllBengaluruRegions(vitalMed);
@@ -444,7 +518,7 @@ public class DevCatalogSeeder implements ApplicationRunner {
             });
         }
 
-        seedRider(
+        Rider whiteFang = seedRider(
                 "whitefang0568@gmail.com",
                 "White Fang",
                 "+919845100568",
@@ -453,11 +527,13 @@ public class DevCatalogSeeder implements ApplicationRunner {
                 "Bajaj Pulsar 150",
                 "KA01-20210045821",
                 "XXXX-XXXX-4821",
+                "/api/v1/files/rider-docs/white-fang-dl.png",
+                "/api/v1/files/rider-docs/white-fang-rc.png",
                 new BigDecimal("12.935200"),
                 new BigDecimal("77.624500")
         );
 
-        seedRider(
+        Rider yellowFlash = seedRider(
                 "cerebro0568@gmail.com",
                 "Yellow Flash",
                 "+919845200568",
@@ -466,12 +542,18 @@ public class DevCatalogSeeder implements ApplicationRunner {
                 "TVS Jupiter 125",
                 "KA03-20220089142",
                 "XXXX-XXXX-7734",
+                "/api/v1/files/rider-docs/yellow-flash-dl.png",
+                "/api/v1/files/rider-docs/yellow-flash-rc.png",
                 new BigDecimal("12.978400"),
                 new BigDecimal("77.640800")
         );
+
+        if (centralCare != null) {
+            seedSampleOrdersAndDeliveries(centralCare, vitalMed, whiteFang, yellowFlash);
+        }
     }
 
-    private void seedRider(
+    private Rider seedRider(
             String email,
             String fullName,
             String phone,
@@ -480,6 +562,8 @@ public class DevCatalogSeeder implements ApplicationRunner {
             String vehicleModel,
             String dlNumber,
             String idDocNumber,
+            String dlUrl,
+            String idUrl,
             BigDecimal lat,
             BigDecimal lng) {
         String riderPwd = (devRiderPassword != null && !devRiderPassword.isBlank())
@@ -512,9 +596,11 @@ public class DevCatalogSeeder implements ApplicationRunner {
                         .vehicleRegistrationNumber(plateNumber)
                         .vehicleModel(vehicleModel)
                         .drivingLicenseNumber(dlNumber)
-                        .identityDocumentType("AADHAAR")
+                        .identityDocumentType("VEHICLE_RC_AND_ID")
                         .identityDocumentNumber(idDocNumber)
+                        .identityDocumentUrl(idUrl)
                         .drivingLicenseExpiry(LocalDate.now().plusYears(5))
+                        .drivingLicenseUrl(dlUrl)
                         .serviceCity("Bengaluru")
                         .verificationStatus(VerificationStatus.APPROVED)
                         .availabilityStatus(RiderAvailabilityStatus.ONLINE)
@@ -525,12 +611,245 @@ public class DevCatalogSeeder implements ApplicationRunner {
                         .baseFeePerDelivery(new BigDecimal("40.00"))
                         .build()));
 
+        boolean riderChanged = false;
+        if (rider.getDrivingLicenseUrl() == null || rider.getDrivingLicenseUrl().isBlank()) {
+            rider.setDrivingLicenseUrl(dlUrl);
+            riderChanged = true;
+        }
+        if (rider.getIdentityDocumentUrl() == null || rider.getIdentityDocumentUrl().isBlank()) {
+            rider.setIdentityDocumentUrl(idUrl);
+            riderChanged = true;
+        }
+        if (riderChanged) {
+            riderRepository.save(rider);
+        }
+
+        if (riderSalaryConfigRepository.findByRiderIdOrderByEffectiveFromDescIdDesc(rider.getId()).isEmpty()) {
+            riderSalaryConfigRepository.save(RiderSalaryConfig.builder()
+                    .rider(rider)
+                    .baseMonthlySalary(new BigDecimal("12000.00"))
+                    .perDeliveryIncentive(new BigDecimal("35.00"))
+                    .effectiveFrom(LocalDate.now().withDayOfMonth(1))
+                    .createdAt(Instant.now())
+                    .build());
+        }
+
         seedRiderZones(rider, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"), 1);
         seedRiderZones(rider, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"), 2);
         seedRiderZones(rider, "East Bengaluru", List.of("560037", "560038", "560048", "560066"), 3);
         seedRiderZones(rider, "Outer East", List.of("560035", "560093", "560102", "560103"), 4);
         seedRiderZones(rider, "North Bengaluru", List.of("560024", "560043", "560063", "560064"), 5);
         seedRiderZones(rider, "West Bengaluru", List.of("560003", "560010", "560022", "560040"), 6);
+        return rider;
+    }
+
+    private void seedSampleOrdersAndDeliveries(
+            Pharmacy centralCare,
+            Pharmacy vitalMed,
+            Rider whiteFang,
+            Rider yellowFlash) {
+        if (checkoutSessionRepository.findByCheckoutReference("DEV-CHK-1001").isPresent()) {
+            return;
+        }
+
+        String customerPwd = (devCustomerPassword != null && !devCustomerPassword.isBlank())
+                ? devCustomerPassword
+                : UUID.randomUUID().toString();
+
+        User customer = userRepository.findAll().stream()
+                .filter(u -> u.getRole() == UserRole.CUSTOMER)
+                .findFirst()
+                .orElseGet(() -> userRepository.save(User.builder()
+                        .fullName("Arjun Mehta")
+                        .email("arjun.mehta@medexa.local")
+                        .phoneNumber("+919845099881")
+                        .passwordHash(passwordEncoder.encode(customerPwd))
+                        .role(UserRole.CUSTOMER)
+                        .accountStatus(AccountStatus.ACTIVE)
+                        .authProvider(AuthProvider.LOCAL)
+                        .emailVerified(true)
+                        .build()));
+
+        CustomerAddress address = customerAddressRepository.findByCustomerIdAndDefaultAddressTrue(customer.getId())
+                .orElseGet(() -> customerAddressRepository.save(CustomerAddress.builder()
+                        .customer(customer)
+                        .label("Home")
+                        .recipientName(customer.getFullName())
+                        .recipientPhone(customer.getPhoneNumber() != null ? customer.getPhoneNumber() : "+919845099881")
+                        .addressLine1("42, 12th Cross, BTM 2nd Stage")
+                        .landmark("Near Udupi Garden Park")
+                        .city("Bengaluru")
+                        .state("Karnataka")
+                        .postalCode("560029")
+                        .defaultAddress(true)
+                        .latitude(new BigDecimal("12.915400"))
+                        .longitude(new BigDecimal("77.611200"))
+                        .build()));
+
+        createPaidDeliveredOrder(1001, customer, address, centralCare, whiteFang, "dolo-650-sample", 3, "560029", 6);
+        createPaidDeliveredOrder(1002, customer, address, centralCare, whiteFang, "crocin-advance-500-sample", 4, "560034", 5);
+        createPaidDeliveredOrder(1003, customer, address, centralCare, yellowFlash, "shelcal-500-sample", 2, "560038", 4);
+
+        createPaidDeliveredOrder(1004, customer, address, vitalMed, whiteFang, "allegra-120-sample", 2, "560029", 3);
+        createPaidDeliveredOrder(1005, customer, address, vitalMed, yellowFlash, "digene-gel-sample", 2, "560001", 2);
+        createPaidDeliveredOrder(1006, customer, address, vitalMed, yellowFlash, "betadine-ointment-sample", 3, "560076", 1);
+
+        log.info("[DEV-SEED] Seeded 6 paid orders (3 per pharmacy) and 6 completed deliveries (3 per rider) for customer {}",
+                customer.getEmail());
+    }
+
+    private void createPaidDeliveredOrder(
+            int seq,
+            User customer,
+            CustomerAddress address,
+            Pharmacy pharmacy,
+            Rider rider,
+            String medicineSlug,
+            int quantity,
+            String dropPin,
+            int daysAgo) {
+        String chkRef = "DEV-CHK-" + seq;
+        if (checkoutSessionRepository.findByCheckoutReference(chkRef).isPresent()) {
+            return;
+        }
+        Medicine med = medicineRepository.findBySlug(medicineSlug).orElse(null);
+        if (med == null) {
+            return;
+        }
+
+        Instant orderedAt = Instant.now().minus(daysAgo, ChronoUnit.DAYS);
+        BigDecimal unitPrice = med.getSellingPrice();
+        BigDecimal subtotal = unitPrice.multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal deliveryFee = new BigDecimal("35.00");
+        BigDecimal tax = subtotal.multiply(new BigDecimal("0.05")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal grandTotal = subtotal.add(deliveryFee).add(tax).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal commission = grandTotal.multiply(new BigDecimal("0.10")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal payoutAmt = grandTotal.subtract(commission).setScale(2, RoundingMode.HALF_UP);
+
+        CheckoutSession session = checkoutSessionRepository.save(CheckoutSession.builder()
+                .checkoutReference(chkRef)
+                .customer(customer)
+                .address(address)
+                .deliveryRecipientName(address.getRecipientName())
+                .deliveryPhone(address.getRecipientPhone())
+                .deliveryAddressLine1(address.getAddressLine1())
+                .deliveryCity(address.getCity())
+                .deliveryState(address.getState())
+                .deliveryPostalCode(dropPin)
+                .status(CheckoutStatus.PAID)
+                .itemsSubtotal(subtotal)
+                .deliveryFeeTotal(deliveryFee)
+                .taxAmount(tax)
+                .grandTotal(grandTotal)
+                .razorpayOrderId("order_dev_" + seq)
+                .paymentReference("DEV-PAY-" + seq)
+                .idempotencyKey("dev-idem-" + seq)
+                .expiresAt(orderedAt.plus(15, ChronoUnit.MINUTES))
+                .paidAt(orderedAt.plus(1, ChronoUnit.MINUTES))
+                .build());
+
+        paymentRepository.save(Payment.builder()
+                .paymentReference("DEV-PAY-" + seq)
+                .checkoutSession(session)
+                .customer(customer)
+                .gatewayOrderId("order_dev_" + seq)
+                .gatewayPaymentId("pay_dev_" + seq)
+                .gatewaySignature("dev_verified_sig_" + seq)
+                .amount(grandTotal)
+                .status(PaymentStatus.CAPTURED)
+                .verificationMethod("SIGNATURE")
+                .lastGatewayStatus("captured")
+                .idempotencyKey("dev-pay-idem-" + seq)
+                .authorizedAt(orderedAt.plus(45, ChronoUnit.SECONDS))
+                .capturedAt(orderedAt.plus(1, ChronoUnit.MINUTES))
+                .build());
+
+        Order order = orderRepository.save(Order.builder()
+                .orderNumber("ORD-DEV-" + seq)
+                .checkoutSession(session)
+                .customer(customer)
+                .pharmacy(pharmacy)
+                .address(address)
+                .shippingRecipientName(address.getRecipientName())
+                .shippingPhone(address.getRecipientPhone())
+                .shippingAddress(address.getAddressLine1() + ", " + address.getCity())
+                .shippingCity(address.getCity())
+                .shippingState(address.getState())
+                .shippingPostalCode(dropPin)
+                .status(OrderStatus.DELIVERED)
+                .paymentStatus(OrderPaymentStatus.PAID)
+                .itemsSubtotal(subtotal)
+                .deliveryFee(deliveryFee)
+                .taxAmount(tax)
+                .grandTotal(grandTotal)
+                .platformCommissionAmount(commission)
+                .pharmacyPayoutAmount(payoutAmt)
+                .deliveryAssignmentStatus(DeliveryAssignmentStatus.DELIVERED)
+                .deliveryEtaMinutes(35)
+                .requiresPrescription(false)
+                .allPrescriptionsVerified(true)
+                .placedAt(orderedAt)
+                .acceptedAt(orderedAt.plus(5, ChronoUnit.MINUTES))
+                .preparedAt(orderedAt.plus(12, ChronoUnit.MINUTES))
+                .readyAt(orderedAt.plus(15, ChronoUnit.MINUTES))
+                .build());
+
+        orderItemRepository.save(OrderItem.builder()
+                .order(order)
+                .medicine(med)
+                .medicineName(med.getName())
+                .medicineSlug(med.getSlug())
+                .brand(med.getBrand())
+                .packSize(med.getPackSize())
+                .classificationCode(med.getClassificationCode() != null ? med.getClassificationCode() : "OTC")
+                .prescriptionRequired(false)
+                .quantity(quantity)
+                .mrpPrice(med.getMrpPrice())
+                .unitPrice(unitPrice)
+                .lineSubtotal(subtotal)
+                .taxAmount(tax)
+                .build());
+
+        Instant deliveredAt = orderedAt.plus(42, ChronoUnit.MINUTES);
+        BigDecimal baseFee = new BigDecimal("40.00");
+        BigDecimal distanceBonus = new BigDecimal("10.00");
+        BigDecimal totalRiderEarn = baseFee.add(distanceBonus);
+
+        Delivery delivery = deliveryRepository.save(Delivery.builder()
+                .deliveryReference("DEL-DEV-" + seq)
+                .order(order)
+                .pharmacy(pharmacy)
+                .customer(customer)
+                .assignedRider(rider)
+                .status(DeliveryStatus.DELIVERED)
+                .pickupPostalCode(pharmacy.getPostalCode())
+                .dropPostalCode(dropPin)
+                .distanceKm(new BigDecimal("4.20"))
+                .assignmentAttempts(1)
+                .assignedAt(orderedAt.plus(16, ChronoUnit.MINUTES))
+                .acceptedAt(orderedAt.plus(18, ChronoUnit.MINUTES))
+                .pickedUpAt(orderedAt.plus(26, ChronoUnit.MINUTES))
+                .outForDeliveryAt(orderedAt.plus(28, ChronoUnit.MINUTES))
+                .deliveredAt(deliveredAt)
+                .otpVerifiedAt(deliveredAt)
+                .proofType(ProofType.OTP_VERIFIED)
+                .recipientConfirmedName(address.getRecipientName())
+                .riderEarningAmount(totalRiderEarn)
+                .build());
+
+        riderEarningRepository.save(RiderEarning.builder()
+                .earningReference("ERN-DEV-" + seq)
+                .rider(rider)
+                .delivery(delivery)
+                .order(order)
+                .baseFee(baseFee)
+                .distanceBonus(distanceBonus)
+                .incentiveAmount(new BigDecimal("35.00"))
+                .totalEarning(totalRiderEarn.add(new BigDecimal("35.00")))
+                .status(EarningStatus.ACCRUED)
+                .earnedAt(deliveredAt)
+                .createdAt(deliveredAt)
+                .build());
     }
 
     private void seedRiderZones(Rider rider, String zoneName, List<String> postalCodes, int priority) {
