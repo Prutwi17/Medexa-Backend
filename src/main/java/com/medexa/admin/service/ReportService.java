@@ -490,8 +490,8 @@ public class ReportService {
         int qty = m.getTotalAvailableQuantity() != null ? m.getTotalAvailableQuantity() : 0;
         return new InventoryReportRow(
                 m.getId(),
-                m.getPharmacy().getId(),
-                m.getPharmacy().getPharmacyName(),
+                m.getPharmacy() != null ? m.getPharmacy().getId() : null,
+                m.getPharmacy() != null ? m.getPharmacy().getPharmacyName() : "Central Catalog",
                 m.getCategory().getName(),
                 m.getName(),
                 m.getBrand(),
