@@ -86,7 +86,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/files/prescriptions/**").denyAll()
                         .requestMatchers("/api/v1/files/rider-docs/**").denyAll()
                         .requestMatchers("/api/v1/files/delivery-proofs/**").denyAll()
-                        .requestMatchers("/api/v1/files/licenses/**").hasAnyRole("ADMIN", "PHARMACY")
+                        .requestMatchers("/api/v1/files/licenses/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/notifications/**").authenticated()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/pharmacy/**").hasRole("PHARMACY")

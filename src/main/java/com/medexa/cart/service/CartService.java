@@ -80,9 +80,8 @@ public class CartService {
                 .map(existing -> existing.getQuantity() + request.quantity())
                 .orElse(request.quantity());
 
-        validateQuantityLimits(medicine, rule, targetQuantity);
-
         Pharmacy dispensingPharmacy = resolveDispensingPharmacy(medicine);
+        validateQuantityLimits(medicine, dispensingPharmacy, rule, targetQuantity);
         Prescription attachedPrescription = existingOpt.map(CartItem::getPrescription).orElse(null);
         if (request.prescriptionId() != null) {
             attachedPrescription = prescriptionService.requireOwnedPrescription(customerId, request.prescriptionId());
@@ -119,7 +118,7 @@ public class CartService {
                 medicine.getClassificationCode(),
                 medicine.isPrescriptionRequired()
         );
-        validateQuantityLimits(medicine, rule, request.quantity());
+        validateQuantityLimits(medicine, item.getPharmacy(), rule, request.quantity());
 
         item.setQuantity(request.quantity());
         if (Boolean.TRUE.equals(request.clearPrescription())) {
@@ -202,7 +201,13 @@ public class CartService {
                 MedicineClassificationRule rule = ruleMap.get(code);
                 boolean rxRequired = med.isPrescriptionRequired() || (rule != null && rule.isPrescriptionRequired());
                 int maxUnits = rule != null ? rule.getMaxUnitsPerOrder() : (rxRequired ? 30 : 50);
-                int available = med.getTotalAvailableQuantity() != null ? med.getTotalAvailableQuantity() : 0;
+
+                PharmacyInventory offer = pharmacyInventoryRepository
+                        .findByPharmacyIdAndMedicineId(pharmacy.getId(), med.getId())
+                        .orElse(null);
+                int available = resolvePharmacyAvailableQuantity(med, pharmacy, offer);
+                BigDecimal unitSellingPrice = resolvePharmacySellingPrice(med, offer);
+                BigDecimal unitMrpPrice = resolvePharmacyMrpPrice(med, offer);
 
                 String itemBlocker = null;
                 boolean dispatchEligible = true;
@@ -211,12 +216,13 @@ public class CartService {
                     itemBlocker = med.getName() + " is no longer available in the verified catalog.";
                     dispatchEligible = false;
                 } else if (available < ci.getQuantity()) {
-                    itemBlocker = med.getName() + " has only " + available + " unit(s) remaining in stock.";
+                    itemBlocker = med.getName() + " has only " + available + " unit(s) remaining in stock at "
+                            + pharmacy.getPharmacyName() + ".";
                     dispatchEligible = false;
                 } else if (rxRequired) {
                     Long rxId = ci.getPrescription() != null ? ci.getPrescription().getId() : null;
                     DispatchEligibilityResponse rxCheck = prescriptionService
-                            .checkDispatchEligibility(customerId, med.getId(), rxId, false);
+                            .checkDispatchEligibility(customerId, med.getId(), rxId, pharmacy.getId(), false);
                     dispatchEligible = rxCheck.eligible();
                     if (!rxCheck.eligible()) {
                         itemBlocker = rxCheck.reason();
@@ -227,7 +233,7 @@ public class CartService {
                     groupBlockers.add(itemBlocker);
                 }
 
-                BigDecimal lineTotal = med.getSellingPrice().multiply(BigDecimal.valueOf(ci.getQuantity()));
+                BigDecimal lineTotal = unitSellingPrice.multiply(BigDecimal.valueOf(ci.getQuantity()));
                 groupSubtotal = groupSubtotal.add(lineTotal);
                 totalUnits += ci.getQuantity();
 
@@ -243,8 +249,8 @@ public class CartService {
                         available,
                         available > 0,
                         maxUnits,
-                        med.getMrpPrice(),
-                        med.getSellingPrice(),
+                        unitMrpPrice,
+                        unitSellingPrice,
                         lineTotal,
                         rxRequired,
                         code,
@@ -370,14 +376,36 @@ public class CartService {
                 .anyMatch(inv -> inv.getAvailableQuantity() > 0);
     }
 
+    private int resolvePharmacyAvailableQuantity(Medicine med, Pharmacy pharmacy, PharmacyInventory offer) {
+        if (offer != null) {
+            return offer.isActive() && offer.getAvailableQuantity() != null ? offer.getAvailableQuantity() : 0;
+        }
+        if (med.getPharmacy() != null && med.getPharmacy().getId().equals(pharmacy.getId())) {
+            return med.getTotalAvailableQuantity() != null ? med.getTotalAvailableQuantity() : 0;
+        }
+        return 0;
+    }
+
+    private BigDecimal resolvePharmacySellingPrice(Medicine med, PharmacyInventory offer) {
+        return offer != null && offer.getSellingPrice() != null ? offer.getSellingPrice() : med.getSellingPrice();
+    }
+
+    private BigDecimal resolvePharmacyMrpPrice(Medicine med, PharmacyInventory offer) {
+        return offer != null && offer.getMrpPrice() != null ? offer.getMrpPrice() : med.getMrpPrice();
+    }
+
     private void validateQuantityLimits(
             Medicine medicine,
+            Pharmacy dispensingPharmacy,
             MedicineClassificationRule rule,
             int targetQuantity) {
         if (targetQuantity < 1) {
             throw new BadRequestException("Quantity must be at least 1.");
         }
-        int available = medicine.getTotalAvailableQuantity() != null ? medicine.getTotalAvailableQuantity() : 0;
+        PharmacyInventory offer = pharmacyInventoryRepository
+                .findByPharmacyIdAndMedicineId(dispensingPharmacy.getId(), medicine.getId())
+                .orElse(null);
+        int available = resolvePharmacyAvailableQuantity(medicine, dispensingPharmacy, offer);
         if (available < targetQuantity) {
             throw new BusinessRuleException(
                     "Only " + available + " unit(s) of " + medicine.getName() + " are currently available."

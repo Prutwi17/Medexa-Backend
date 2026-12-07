@@ -34,6 +34,21 @@ public interface MedicineBatchRepository extends JpaRepository<MedicineBatch, Lo
             @Param("medicineId") Long medicineId,
             @Param("today") LocalDate today);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT b FROM MedicineBatch b
+            WHERE b.medicine.id = :medicineId
+              AND b.pharmacy.id = :pharmacyId
+              AND b.active = TRUE
+              AND b.availableQuantity > 0
+              AND b.expiryDate > :today
+            ORDER BY b.expiryDate ASC, b.id ASC
+            """)
+    List<MedicineBatch> findEligibleBatchesForPharmacyForUpdate(
+            @Param("medicineId") Long medicineId,
+            @Param("pharmacyId") Long pharmacyId,
+            @Param("today") LocalDate today);
+
     @Query("""
             SELECT COALESCE(SUM(b.availableQuantity), 0)
             FROM MedicineBatch b

@@ -21,7 +21,7 @@ public interface RiderRepository extends JpaRepository<Rider, Long> {
             SELECT r FROM Rider r
             JOIN FETCH r.user u
             WHERE r.verificationStatus = 'APPROVED'
-              AND r.availabilityStatus = 'ONLINE'
+              AND r.availabilityStatus IN ('ONLINE', 'ON_DELIVERY')
               AND u.accountStatus = 'ACTIVE'
             """)
     List<Rider> findAllEligibleOnlineRiders();

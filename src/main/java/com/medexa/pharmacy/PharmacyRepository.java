@@ -32,15 +32,26 @@ public interface PharmacyRepository extends JpaRepository<Pharmacy, Long> {
             """)
     Page<Pharmacy> findPublicVerifiedPharmacies(@Param("q") String q, Pageable pageable);
 
-    @Query("""
-            SELECT p FROM Pharmacy p
-            JOIN FETCH p.user u
-            WHERE (:status IS NULL OR p.verificationStatus = :status)
-              AND (:q IS NULL OR :q = ''
-                   OR LOWER(p.pharmacyName) LIKE LOWER(CONCAT('%', :q, '%'))
-                   OR LOWER(p.city) LIKE LOWER(CONCAT('%', :q, '%'))
-                   OR LOWER(u.email) LIKE LOWER(CONCAT('%', :q, '%')))
-            """)
+    @Query(
+            value = """
+                    SELECT p FROM Pharmacy p
+                    JOIN FETCH p.user u
+                    WHERE (:status IS NULL OR p.verificationStatus = :status)
+                      AND (:q IS NULL OR :q = ''
+                           OR LOWER(p.pharmacyName) LIKE LOWER(CONCAT('%', :q, '%'))
+                           OR LOWER(p.city) LIKE LOWER(CONCAT('%', :q, '%'))
+                           OR LOWER(u.email) LIKE LOWER(CONCAT('%', :q, '%')))
+                    """,
+            countQuery = """
+                    SELECT COUNT(p) FROM Pharmacy p
+                    JOIN p.user u
+                    WHERE (:status IS NULL OR p.verificationStatus = :status)
+                      AND (:q IS NULL OR :q = ''
+                           OR LOWER(p.pharmacyName) LIKE LOWER(CONCAT('%', :q, '%'))
+                           OR LOWER(p.city) LIKE LOWER(CONCAT('%', :q, '%'))
+                           OR LOWER(u.email) LIKE LOWER(CONCAT('%', :q, '%')))
+                    """
+    )
     Page<Pharmacy> findForAdmin(
             @Param("status") VerificationStatus status,
             @Param("q") String q,

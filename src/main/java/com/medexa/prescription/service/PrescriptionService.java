@@ -338,6 +338,16 @@ public class PrescriptionService {
             Long medicineId,
             Long prescriptionId,
             boolean throwOnIneligible) {
+        return checkDispatchEligibility(customerId, medicineId, prescriptionId, null, throwOnIneligible);
+    }
+
+    @Transactional
+    public DispatchEligibilityResponse checkDispatchEligibility(
+            Long customerId,
+            Long medicineId,
+            Long prescriptionId,
+            Long dispensingPharmacyId,
+            boolean throwOnIneligible) {
         Medicine medicine = medicineRepository.findById(medicineId)
                 .orElseThrow(() -> new ResourceNotFoundException("Medicine not found."));
         MedicineClassificationRule rule = classificationService.resolveRule(
@@ -381,9 +391,12 @@ public class PrescriptionService {
 
         syncExpiryIfNeeded(prescription);
 
+        Long expectedPharmacyId = dispensingPharmacyId != null
+                ? dispensingPharmacyId
+                : (medicine.getPharmacy() != null ? medicine.getPharmacy().getId() : null);
         if (prescription.getPharmacy() != null
-                && medicine.getPharmacy() != null
-                && !prescription.getPharmacy().getId().equals(medicine.getPharmacy().getId())) {
+                && expectedPharmacyId != null
+                && !prescription.getPharmacy().getId().equals(expectedPharmacyId)) {
             String msg = "Dispatch blocked: Prescription belongs to a different dispensing pharmacy.";
             recordAudit(prescription, customerId, "SYSTEM", "Compliance Guard",
                     "DISPATCH_BLOCKED_UNVERIFIED", prescription.getStatus(), prescription.getStatus(), msg);
@@ -445,7 +458,20 @@ public class PrescriptionService {
             Long prescriptionId,
             Long orderId,
             String orderReference) {
-        DispatchEligibilityResponse eligibility = checkDispatchEligibility(customerId, medicineId, prescriptionId, true);
+        return linkPrescriptionToOrder(customerId, medicineId, prescriptionId, orderId, orderReference, null);
+    }
+
+    @Transactional
+    public PrescriptionOrderLink linkPrescriptionToOrder(
+            Long customerId,
+            Long medicineId,
+            Long prescriptionId,
+            Long orderId,
+            String orderReference,
+            Pharmacy dispensingPharmacy) {
+        Long pharmacyIdHint = dispensingPharmacy != null ? dispensingPharmacy.getId() : null;
+        DispatchEligibilityResponse eligibility = checkDispatchEligibility(
+                customerId, medicineId, prescriptionId, pharmacyIdHint, true);
         if (!eligibility.prescriptionRequired() || prescriptionId == null) {
             throw new BadRequestException("OTC medicines do not require prescription order linking.");
         }
@@ -454,6 +480,10 @@ public class PrescriptionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Medicine not found."));
         Prescription prescription = prescriptionRepository.findById(prescriptionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Prescription not found."));
+        Pharmacy resolvedPharmacy = dispensingPharmacy != null ? dispensingPharmacy : medicine.getPharmacy();
+        if (resolvedPharmacy == null) {
+            throw new BusinessRuleException("Dispensing pharmacy is required when linking prescription to order.");
+        }
 
         PrescriptionOrderLink link = PrescriptionOrderLink.builder()
                 .prescription(prescription)
@@ -461,7 +491,7 @@ public class PrescriptionService {
                 .orderReference(trimToNull(orderReference))
                 .medicine(medicine)
                 .customer(prescription.getCustomer())
-                .pharmacy(medicine.getPharmacy())
+                .pharmacy(resolvedPharmacy)
                 .verificationStatus(prescription.getStatus().name())
                 .verifiedAt(Instant.now())
                 .build();
