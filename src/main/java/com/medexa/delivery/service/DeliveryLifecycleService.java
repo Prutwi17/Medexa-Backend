@@ -94,6 +94,21 @@ public class DeliveryLifecycleService {
     }
 
     @Transactional(readOnly = true)
+    public List<RiderDeliveryResponse> listAvailableOpenDeliveriesForRider(Long riderUserId) {
+        Rider rider = riderService.requireRiderByUserId(riderUserId);
+        return assignmentService.findAvailableOpenDeliveriesForRider(rider).stream()
+                .map(d -> toRiderResponse(d, rider))
+                .toList();
+    }
+
+    @Transactional
+    public RiderDeliveryResponse claimOpenDelivery(Long riderUserId, Long deliveryId) {
+        Rider rider = riderService.requireApprovedActiveRider(riderUserId);
+        Delivery claimed = assignmentService.claimDeliveryByRider(rider, deliveryId);
+        return toRiderResponse(claimed, rider);
+    }
+
+    @Transactional(readOnly = true)
     public Page<RiderDeliveryResponse> listRiderDeliveryHistory(
             Long riderUserId,
             DeliveryStatus status,

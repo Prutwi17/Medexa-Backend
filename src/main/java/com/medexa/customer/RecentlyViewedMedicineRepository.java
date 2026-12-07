@@ -14,14 +14,13 @@ public interface RecentlyViewedMedicineRepository extends JpaRepository<Recently
             SELECT rv FROM RecentlyViewedMedicine rv
             JOIN FETCH rv.medicine m
             JOIN FETCH m.category c
-            JOIN FETCH m.pharmacy p
-            JOIN p.user u
+            LEFT JOIN FETCH m.pharmacy p
+            LEFT JOIN p.user u
             WHERE rv.customer.id = :customerId
               AND m.approvalStatus = 'APPROVED'
               AND m.active = TRUE
               AND c.active = TRUE
-              AND p.verificationStatus = 'APPROVED'
-              AND u.accountStatus = 'ACTIVE'
+              AND (m.pharmacy IS NULL OR (p.verificationStatus = 'APPROVED' AND u.accountStatus = 'ACTIVE'))
             ORDER BY rv.viewedAt DESC
             """)
     List<RecentlyViewedMedicine> findRecentApprovedForCustomer(@Param("customerId") Long customerId);

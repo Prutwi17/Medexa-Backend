@@ -85,6 +85,119 @@ public class DeliveryAssignmentService {
         return assignBestAvailableRider(delivery, order, null);
     }
 
+    @Transactional(readOnly = true)
+    public List<Delivery> findAvailableOpenDeliveriesForRider(Rider rider) {
+        if (rider.getVerificationStatus() != VerificationStatus.APPROVED
+                || rider.getUser().getAccountStatus() != AccountStatus.ACTIVE) {
+            return List.of();
+        }
+        List<RiderDeliveryZone> activeZones = zoneRepository.findByRiderIdInAndActiveTrue(List.of(rider.getId()));
+        return deliveryRepository.findUnassignedOpenDeliveriesWithRefs().stream()
+                .filter(d -> isZoneEligible(
+                        rider,
+                        activeZones,
+                        d.getPickupPostalCode(),
+                        d.getDropPostalCode(),
+                        d.getPharmacy().getCity()))
+                .toList();
+    }
+
+    @Transactional
+    public Delivery claimDeliveryByRider(Rider rider, Long deliveryId) {
+        if (rider.getAvailabilityStatus() == RiderAvailabilityStatus.OFFLINE) {
+            throw new BusinessRuleException("Switch your status to ONLINE before claiming a pickup.");
+        }
+        long activeWorkload = deliveryRepository.countByAssignedRiderIdAndStatusIn(
+                rider.getId(), RiderService.ACTIVE_WORKLOAD_STATUSES
+        );
+        if (activeWorkload >= rider.getMaxConcurrentDeliveries()) {
+            throw new BusinessRuleException(
+                    "Maximum concurrent deliveries reached (" + rider.getMaxConcurrentDeliveries() + ")."
+            );
+        }
+
+        Delivery delivery = deliveryRepository.findByIdForUpdate(deliveryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Delivery record not found."));
+
+        if (delivery.getAssignedRider() != null
+                || (delivery.getStatus() != DeliveryStatus.WAITING_FOR_RIDER
+                && delivery.getStatus() != DeliveryStatus.REASSIGNMENT_REQUIRED)) {
+            throw new BusinessRuleException("This pickup has already been assigned or claimed.");
+        }
+
+        List<RiderDeliveryZone> activeZones = zoneRepository.findByRiderIdInAndActiveTrue(List.of(rider.getId()));
+        if (!isZoneEligible(
+                rider,
+                activeZones,
+                delivery.getPickupPostalCode(),
+                delivery.getDropPostalCode(),
+                delivery.getPharmacy().getCity())) {
+            throw new BusinessRuleException("This pickup is outside your active delivery zones.");
+        }
+
+        Instant now = Instant.now();
+        DeliveryStatus prev = delivery.getStatus();
+        int nextAttemptNum = delivery.getAssignmentAttempts() + 1;
+        BigDecimal distanceKm = distanceCalculator.estimateRiderToPharmacyKm(rider, delivery.getPharmacy());
+        BigDecimal earningAmount = computeEarningAmount(rider, distanceKm);
+
+        delivery.setAssignedRider(rider);
+        delivery.setStatus(DeliveryStatus.ACCEPTED);
+        delivery.setDistanceKm(distanceKm);
+        delivery.setAssignmentAttempts(nextAttemptNum);
+        delivery.setAssignedAt(now);
+        delivery.setAcceptedAt(now);
+        delivery.setAssignmentExpiresAt(null);
+        delivery.setFailureReason(null);
+        delivery.setRiderEarningAmount(earningAmount);
+        delivery = deliveryRepository.save(delivery);
+
+        rider.setAvailabilityStatus(RiderAvailabilityStatus.ON_DELIVERY);
+        riderRepository.save(rider);
+
+        attemptRepository.save(DeliveryAssignmentAttempt.builder()
+                .delivery(delivery)
+                .rider(rider)
+                .attemptNumber(nextAttemptNum)
+                .status(AssignmentAttemptStatus.ACCEPTED)
+                .distanceKm(distanceKm)
+                .offeredAt(now)
+                .respondedAt(now)
+                .build());
+
+        Order order = delivery.getOrder();
+        recordDeliveryEvent(
+                delivery,
+                "RIDER_CLAIMED",
+                prev,
+                DeliveryStatus.ACCEPTED,
+                rider.getUser().getId(),
+                "RIDER",
+                rider.getUser().getFullName(),
+                "Rider " + rider.getUser().getFullName() + " claimed open pickup for " + order.getOrderNumber()
+        );
+
+        markOrderRiderAssigned(
+                order,
+                rider,
+                rider.getUser().getId(),
+                "RIDER",
+                rider.getUser().getFullName(),
+                "Rider " + rider.getUser().getFullName() + " claimed pickup"
+        );
+
+        notificationService.sendAndEmail(
+                order.getCustomer().getId(),
+                NotificationType.DELIVERY_ASSIGNED,
+                "Rider Assigned",
+                "Rider " + rider.getUser().getFullName() + " has claimed and accepted pickup for order " + order.getOrderNumber() + ".",
+                "DELIVERY",
+                delivery.getId()
+        );
+
+        return delivery;
+    }
+
     @Transactional
     public Delivery assignSpecificRiderByAdmin(Long adminUserId, Long deliveryId, Long riderId, String notes) {
         Delivery delivery = deliveryRepository.findByIdForUpdate(deliveryId)
@@ -338,11 +451,7 @@ public class DeliveryAssignmentService {
         delivery.setAcceptedAt(null);
         delivery.setFailureReason(null);
 
-        BigDecimal baseFee = rider.getBaseFeePerDelivery() != null
-                ? rider.getBaseFeePerDelivery()
-                : deliveryProperties.getDefaultBaseFee();
-        BigDecimal distanceBonus = distanceKm.multiply(deliveryProperties.getPerKmFee()).setScale(2, RoundingMode.HALF_UP);
-        delivery.setRiderEarningAmount(baseFee.add(distanceBonus));
+        delivery.setRiderEarningAmount(computeEarningAmount(rider, distanceKm));
 
         delivery = deliveryRepository.save(delivery);
 
@@ -368,21 +477,14 @@ public class DeliveryAssignmentService {
                 notes + " (Rider: " + rider.getUser().getFullName() + ", expires " + expiresAt + ")"
         );
 
-        OrderStatus prevOrderStatus = order.getStatus();
-        if (prevOrderStatus == OrderStatus.READY_FOR_PICKUP) {
-            order.setStatus(OrderStatus.RIDER_ASSIGNED);
-            order.setDeliveryAssignmentStatus(DeliveryAssignmentStatus.AWAITING_PICKUP);
-            orderRepository.save(order);
-            orderStatusHistoryRepository.save(OrderStatusHistory.builder()
-                    .order(order)
-                    .previousStatus(prevOrderStatus)
-                    .newStatus(OrderStatus.RIDER_ASSIGNED)
-                    .actorUserId(actorUserId)
-                    .actorRole(actorRole)
-                    .actorName(actorName)
-                    .notes("Rider " + rider.getUser().getFullName() + " assigned for pickup")
-                    .build());
-        }
+        markOrderRiderAssigned(
+                order,
+                rider,
+                actorUserId,
+                actorRole,
+                actorName,
+                "Rider " + rider.getUser().getFullName() + " assigned for pickup"
+        );
 
         notificationService.sendAndEmail(
                 rider.getUser().getId(),
@@ -402,6 +504,38 @@ public class DeliveryAssignmentService {
         );
 
         return delivery;
+    }
+
+    private BigDecimal computeEarningAmount(Rider rider, BigDecimal distanceKm) {
+        BigDecimal baseFee = rider.getBaseFeePerDelivery() != null
+                ? rider.getBaseFeePerDelivery()
+                : deliveryProperties.getDefaultBaseFee();
+        BigDecimal distanceBonus = distanceKm.multiply(deliveryProperties.getPerKmFee()).setScale(2, RoundingMode.HALF_UP);
+        return baseFee.add(distanceBonus);
+    }
+
+    private void markOrderRiderAssigned(
+            Order order,
+            Rider rider,
+            Long actorUserId,
+            String actorRole,
+            String actorName,
+            String notes) {
+        OrderStatus prevOrderStatus = order.getStatus();
+        if (prevOrderStatus == OrderStatus.READY_FOR_PICKUP) {
+            order.setStatus(OrderStatus.RIDER_ASSIGNED);
+            order.setDeliveryAssignmentStatus(DeliveryAssignmentStatus.AWAITING_PICKUP);
+            orderRepository.save(order);
+            orderStatusHistoryRepository.save(OrderStatusHistory.builder()
+                    .order(order)
+                    .previousStatus(prevOrderStatus)
+                    .newStatus(OrderStatus.RIDER_ASSIGNED)
+                    .actorUserId(actorUserId)
+                    .actorRole(actorRole)
+                    .actorName(actorName)
+                    .notes(notes)
+                    .build());
+        }
     }
 
     private Delivery markPendingNoRider(Delivery delivery, Order order) {

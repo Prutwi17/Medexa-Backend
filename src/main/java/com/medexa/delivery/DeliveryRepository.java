@@ -121,4 +121,15 @@ public interface DeliveryRepository extends JpaRepository<Delivery, Long> {
             @Param("exceptionsOnly") boolean exceptionsOnly,
             @Param("q") String q,
             Pageable pageable);
+
+    @Query("""
+            SELECT d FROM Delivery d
+            JOIN FETCH d.order o
+            JOIN FETCH d.pharmacy p
+            JOIN FETCH d.customer c
+            WHERE d.assignedRider IS NULL
+              AND d.status IN ('WAITING_FOR_RIDER', 'REASSIGNMENT_REQUIRED')
+            ORDER BY d.createdAt ASC, d.id ASC
+            """)
+    List<Delivery> findUnassignedOpenDeliveriesWithRefs();
 }
