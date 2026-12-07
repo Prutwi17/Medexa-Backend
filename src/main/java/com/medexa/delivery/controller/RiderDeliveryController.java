@@ -51,6 +51,23 @@ public class RiderDeliveryController {
         return ApiResponse.ok(deliveryLifecycleService.listActiveDeliveriesForRider(principal.getUserId()));
     }
 
+    @GetMapping("/available")
+    @Operation(summary = "List unassigned pharmacy pickups ready to be claimed in the rider's zones")
+    public ApiResponse<List<RiderDeliveryResponse>> available(@AuthenticationPrincipal MedexaUserPrincipal principal) {
+        return ApiResponse.ok(deliveryLifecycleService.listAvailableOpenDeliveriesForRider(principal.getUserId()));
+    }
+
+    @PostMapping("/{deliveryId}/claim")
+    @Operation(summary = "Claim an open unassigned pharmacy pickup")
+    public ApiResponse<RiderDeliveryResponse> claim(
+            @AuthenticationPrincipal MedexaUserPrincipal principal,
+            @PathVariable Long deliveryId) {
+        return ApiResponse.ok(
+                "Pickup claimed. Proceed to the pharmacy to confirm pickup.",
+                deliveryLifecycleService.claimOpenDelivery(principal.getUserId(), deliveryId)
+        );
+    }
+
     @GetMapping
     @Operation(summary = "List rider delivery history")
     public ApiResponse<List<RiderDeliveryResponse>> history(
