@@ -255,6 +255,9 @@ public class DevCatalogSeeder implements ApplicationRunner {
                     .primaryImage(true)
                     .displayOrder(0)
                     .build());
+        } else if (!med.getName().equals(existing.get(0).getAltText())) {
+            existing.get(0).setAltText(med.getName());
+            medicineImageRepository.save(existing.get(0));
         }
     }
 
