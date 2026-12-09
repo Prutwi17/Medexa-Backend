@@ -246,7 +246,7 @@ public class DevCatalogSeeder implements ApplicationRunner {
     private void ensurePrimaryImage(Medicine med) {
         List<MedicineImage> existing = medicineImageRepository
                 .findByMedicineIdOrderByPrimaryImageDescDisplayOrderAscIdAsc(med.getId());
-        String expectedUrl = "/api/v1/files/medicines/" + med.getSlug() + ".jpg";
+        String expectedUrl = "/api/v1/files/medicines/" + med.getSlug() + ".jpg?v=20261210";
         if (existing.isEmpty()) {
             medicineImageRepository.save(MedicineImage.builder()
                     .medicine(med)
@@ -255,9 +255,20 @@ public class DevCatalogSeeder implements ApplicationRunner {
                     .primaryImage(true)
                     .displayOrder(0)
                     .build());
-        } else if (!med.getName().equals(existing.get(0).getAltText())) {
-            existing.get(0).setAltText(med.getName());
-            medicineImageRepository.save(existing.get(0));
+        } else {
+            MedicineImage primary = existing.get(0);
+            boolean dirty = false;
+            if (!expectedUrl.equals(primary.getImageUrl())) {
+                primary.setImageUrl(expectedUrl);
+                dirty = true;
+            }
+            if (!med.getName().equals(primary.getAltText())) {
+                primary.setAltText(med.getName());
+                dirty = true;
+            }
+            if (dirty) {
+                medicineImageRepository.save(primary);
+            }
         }
     }
 

@@ -36,7 +36,7 @@ public class FileStorageController {
                 .header("X-Content-Type-Options", "nosniff");
 
         if (!FileStorageService.BUCKET_LICENSES.equals(bucket)) {
-            builder.cacheControl(CacheControl.maxAge(7, TimeUnit.DAYS).cachePublic());
+            builder.cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePublic().mustRevalidate());
         } else {
             builder.cacheControl(CacheControl.noStore());
         }
