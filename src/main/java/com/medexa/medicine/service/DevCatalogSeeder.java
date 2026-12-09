@@ -17,6 +17,8 @@ import com.medexa.inventory.PharmacyInventory;
 import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.medicine.Medicine;
 import com.medexa.medicine.MedicineApprovalStatus;
+import com.medexa.medicine.MedicineImage;
+import com.medexa.medicine.MedicineImageRepository;
 import com.medexa.medicine.MedicineRepository;
 import com.medexa.order.DeliveryAssignmentStatus;
 import com.medexa.order.Order;
@@ -51,12 +53,16 @@ import com.medexa.user.AuthProvider;
 import com.medexa.user.User;
 import com.medexa.user.UserRepository;
 import com.medexa.user.UserRole;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -64,9 +70,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Development-only sample catalog initializer.
@@ -81,6 +90,8 @@ public class DevCatalogSeeder implements ApplicationRunner {
 
     private final CategoryRepository categoryRepository;
     private final MedicineRepository medicineRepository;
+    private final MedicineImageRepository medicineImageRepository;
+    private final ObjectMapper objectMapper;
     private final UserRepository userRepository;
     private final PharmacyRepository pharmacyRepository;
     private final PharmacyLicenseRepository pharmacyLicenseRepository;
@@ -123,16 +134,13 @@ public class DevCatalogSeeder implements ApplicationRunner {
             });
         }
 
-        if (categoryRepository.count() < 8 || medicineRepository.count() < 16 || zoneRepository.count() < 25) {
-            seedPrimaryCatalog();
-        }
+        Pharmacy centralCare = ensureCentralPharmacy();
+        Map<String, Category> categories = ensureCategories();
 
-        ensurePartnerPharmacyAndRiders();
+        ensurePartnerPharmacyAndRiders(centralCare, categories);
     }
 
-    private void seedPrimaryCatalog() {
-        log.info("[DEV-SEED] Ensuring development medicine catalog (8 categories, 16 sample medicines, 25 Bengaluru PIN zones)...");
-
+    private Pharmacy ensureCentralPharmacy() {
         String initialPharmaPassword = (devPharmacyPassword != null && !devPharmacyPassword.isBlank())
                 ? devPharmacyPassword
                 : UUID.randomUUID().toString();
@@ -165,97 +173,138 @@ public class DevCatalogSeeder implements ApplicationRunner {
                         .build()));
 
         seedZonesForAllBengaluruRegions(pharmacy);
+        return pharmacy;
+    }
 
-        Category pain = saveCat("Pain & Fever", "pain-fever", "Analgesics and antipyretics", 1);
-        Category antibiotics = saveCat("Antibiotics & Rx", "antibiotics-rx", "Prescription anti-infective therapies", 2);
-        Category diabetes = saveCat("Diabetes Care", "diabetes-care", "Blood glucose management", 3);
-        Category cardiac = saveCat("Cardiac & BP", "cardiac-bp", "Cardiovascular and blood pressure support", 4);
-        Category vitamins = saveCat("Vitamins & Nutrition", "vitamins-nutrition", "Daily supplements and immunity", 5);
-        Category respiratory = saveCat("Respiratory & Allergy", "respiratory-allergy", "Antihistamines and cold relief", 6);
-        Category digestive = saveCat("Digestive Care", "digestive-care", "Acidity, gut health, and digestive relief", 7);
-        Category dermatology = saveCat("Skin & Dermatology", "skin-dermatology", "Topical creams, antiseptics, and skin care", 8);
+    private Map<String, Category> ensureCategories() {
+        Map<String, Category> map = new LinkedHashMap<>();
+        map.put("pain-fever", saveCat("Pain & Fever", "pain-fever", "Fever, headache, and pain relief therapies", 1));
+        map.put("antibiotics-rx", saveCat("Antibiotics & Rx", "antibiotics-rx", "Prescription anti-infective therapies", 2));
+        map.put("diabetes-care", saveCat("Diabetes Care", "diabetes-care", "Blood glucose management", 3));
+        map.put("cardiac-bp", saveCat("Cardiac & BP", "cardiac-bp", "Cardiovascular and blood pressure support", 4));
+        map.put("vitamins-nutrition", saveCat("Vitamins & Nutrition", "vitamins-nutrition", "Daily supplements and immunity", 5));
+        map.put("respiratory-allergy", saveCat("Respiratory & Allergy", "respiratory-allergy", "Antihistamines, cough syrups, and allergy relief", 6));
+        map.put("digestive-care", saveCat("Digestive Care", "digestive-care", "Acidity, gut health, and digestive relief", 7));
+        map.put("skin-dermatology", saveCat("Skin & Dermatology", "skin-dermatology", "Topical creams, antiseptics, and skin care", 8));
+        return map;
+    }
 
-        seedMed(pharmacy, pain, "Dolo 650 Tablet (Sample)", "Paracetamol", "dolo-650-sample", "Micro Labs", "650 mg",
-                "Micro Labs Ltd", "Paracetamol IP 650 mg", "Tablet", "Strip of 15 Tablets",
-                "Sample OTC antipyretic and analgesic catalog entry for development testing.",
-                "34.00", "30.00", false, "OTC", 120, "DEV-B001");
+    private void seedCatalogFromJson(
+            Map<String, Category> categories,
+            Pharmacy centralCare,
+            Pharmacy vitalMed) {
+        try (InputStream is = new ClassPathResource("seed/catalog-80.json").getInputStream()) {
+            JsonNode items = objectMapper.readTree(is);
+            for (JsonNode node : items) {
+                Category category = categories.get(node.path("catSlug").asText());
+                if (category == null) {
+                    continue;
+                }
+                Medicine med = upsertCatalogMedicine(category, node);
+                ensurePrimaryImage(med);
+                ensurePharmacyStockAndBatch(centralCare, med, node.path("qty").asInt(), node.path("batch").asText());
+                ensurePharmacyStockAndBatch(vitalMed, med, Math.max(25, node.path("qty").asInt() / 2), "VM-" + node.path("batch").asText());
+                Integer total = batchRepository.sumSellableQuantity(med.getId(), LocalDate.now());
+                med.setTotalAvailableQuantity(total != null ? total : 0);
+                medicineRepository.save(med);
+            }
+            log.info("[DEV-SEED] Synchronized {} medicines across 8 categories with images and dual-pharmacy inventory.", items.size());
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to seed medicine catalog from seed/catalog-80.json", ex);
+        }
+    }
 
-        seedMed(pharmacy, pain, "Crocin Advance 500 (Sample)", "Paracetamol", "crocin-advance-500-sample", "GSK", "500 mg",
-                "GlaxoSmithKline", "Paracetamol IP 500 mg", "Tablet", "Strip of 15 Tablets",
-                "Sample OTC fever and mild pain relief tablet.",
-                "25.00", "22.00", false, "OTC", 90, "DEV-B002");
+    private Medicine upsertCatalogMedicine(Category category, JsonNode node) {
+        String slug = node.path("slug").asText();
+        BigDecimal mrpPrice = new BigDecimal(node.path("mrp").asText());
+        BigDecimal sellingPrice = new BigDecimal(node.path("selling").asText());
 
-        seedMed(pharmacy, vitamins, "Shelcal 500 Tablet (Sample)", "Calcium + Vitamin D3", "shelcal-500-sample", "Torrent", "500 mg / 250 IU",
-                "Torrent Pharmaceuticals", "Elemental Calcium 500 mg + Vitamin D3 250 IU", "Tablet", "Strip of 15 Tablets",
-                "Sample calcium and vitamin D3 supplement.",
-                "144.00", "126.00", false, "OTC", 85, "DEV-B003");
+        Medicine med = medicineRepository.findBySlug(slug).orElseGet(() -> Medicine.builder().slug(slug).build());
+        med.setPharmacy(null);
+        med.setCategory(category);
+        med.setName(node.path("name").asText());
+        med.setGenericName(node.path("generic").asText());
+        med.setBrand(node.path("brand").asText());
+        med.setStrength(node.path("strength").asText());
+        med.setManufacturer(node.path("manufacturer").asText());
+        med.setComposition(node.path("composition").asText());
+        med.setDosageForm(node.path("dosageForm").asText());
+        med.setPackSize(node.path("packSize").asText());
+        med.setDescription(node.path("desc").asText());
+        med.setMrpPrice(mrpPrice);
+        med.setSellingPrice(sellingPrice);
+        med.setPrescriptionRequired(node.path("rx").asBoolean());
+        med.setClassificationCode(node.path("classCode").asText("OTC"));
+        med.setApprovalStatus(MedicineApprovalStatus.APPROVED);
+        if (med.getReviewedAt() == null) {
+            med.setReviewedAt(Instant.now());
+        }
+        med.setActive(true);
+        return medicineRepository.save(med);
+    }
 
-        seedMed(pharmacy, vitamins, "Becosules Capsules (Sample)", "Vitamin B-Complex + C", "becosules-sample", "Pfizer", "Standard",
-                "Pfizer Limited", "Vitamin B-Complex + Vitamin C", "Capsule", "Strip of 20 Capsules",
-                "Sample B-complex and Vitamin C nutritional supplement.",
-                "55.00", "49.00", false, "OTC", 110, "DEV-B004");
+    private void ensurePrimaryImage(Medicine med) {
+        List<MedicineImage> existing = medicineImageRepository
+                .findByMedicineIdOrderByPrimaryImageDescDisplayOrderAscIdAsc(med.getId());
+        String expectedUrl = "/api/v1/files/medicines/" + med.getSlug() + ".jpg";
+        if (existing.isEmpty()) {
+            medicineImageRepository.save(MedicineImage.builder()
+                    .medicine(med)
+                    .imageUrl(expectedUrl)
+                    .altText(med.getName())
+                    .primaryImage(true)
+                    .displayOrder(0)
+                    .build());
+        }
+    }
 
-        seedMed(pharmacy, respiratory, "Allegra 120mg Tablet (Sample)", "Fexofenadine", "allegra-120-sample", "Sanofi", "120 mg",
-                "Sanofi India", "Fexofenadine Hydrochloride 120 mg", "Tablet", "Strip of 10 Tablets",
-                "Sample non-drowsy antihistamine catalog item.",
-                "225.00", "198.00", false, "OTC", 60, "DEV-B005");
+    private void ensurePharmacyStockAndBatch(Pharmacy pharmacy, Medicine med, int qty, String batchNumber) {
+        if (pharmacy == null) {
+            return;
+        }
+        Optional<PharmacyInventory> existingInv = inventoryRepository
+                .findByPharmacyIdAndMedicineId(pharmacy.getId(), med.getId());
+        PharmacyInventory inv = existingInv.orElseGet(() -> inventoryRepository.save(PharmacyInventory.builder()
+                .pharmacy(pharmacy)
+                .medicine(med)
+                .mrpPrice(med.getMrpPrice())
+                .sellingPrice(med.getSellingPrice())
+                .availableQuantity(qty)
+                .minimumStock(10)
+                .active(true)
+                .build()));
 
-        seedMed(pharmacy, respiratory, "Montair LC Tablet (Sample)", "Montelukast + Levocetirizine", "montair-lc-sample", "Cipla", "10 mg / 5 mg",
-                "Cipla Ltd", "Montelukast 10 mg + Levocetirizine 5 mg", "Tablet", "Strip of 15 Tablets",
-                "Sample prescription respiratory allergy formulation.",
-                "310.00", "275.00", true, "SCHEDULE_H", 50, "DEV-B006");
+        if (existingInv.isEmpty() && !batchRepository.existsByMedicineIdAndBatchNumberIgnoreCase(med.getId(), batchNumber)) {
+            batchRepository.save(MedicineBatch.builder()
+                    .medicine(med)
+                    .pharmacy(pharmacy)
+                    .inventory(inv)
+                    .batchNumber(batchNumber)
+                    .manufacturingDate(LocalDate.now().minusMonths(2))
+                    .expiryDate(LocalDate.now().plusMonths(18))
+                    .initialQuantity(qty)
+                    .availableQuantity(qty)
+                    .reservedQuantity(0)
+                    .purchasePrice(med.getSellingPrice().multiply(new BigDecimal("0.75")))
+                    .sellingPrice(med.getSellingPrice())
+                    .active(true)
+                    .build());
+        }
+    }
 
-        seedMed(pharmacy, antibiotics, "Augmentin 625 Duo (Sample)", "Amoxicillin + Clavulanic Acid", "augmentin-625-sample", "GSK", "625 mg",
-                "GlaxoSmithKline", "Amoxicillin 500 mg + Clavulanic Acid 125 mg", "Tablet", "Strip of 10 Tablets",
-                "Sample Schedule H antibiotic requiring verified prescription.",
-                "201.00", "185.00", true, "SCHEDULE_H", 45, "DEV-B007");
-
-        seedMed(pharmacy, antibiotics, "Azithral 500 Tablet (Sample)", "Azithromycin", "azithral-500-sample", "Alembic", "500 mg",
-                "Alembic Pharmaceuticals", "Azithromycin IP 500 mg", "Tablet", "Strip of 5 Tablets",
-                "Sample Schedule H macrolide antibiotic.",
-                "132.00", "118.00", true, "SCHEDULE_H", 55, "DEV-B008");
-
-        seedMed(pharmacy, diabetes, "Glycomet-GP 1 Tablet (Sample)", "Glimepiride + Metformin", "glycomet-gp-1-sample", "USV", "1 mg / 500 mg",
-                "USV Pvt Ltd", "Glimepiride 1 mg + Metformin Hydrochloride 500 mg", "Tablet", "Strip of 15 Tablets",
-                "Sample prescription blood glucose management tablet.",
-                "158.00", "142.00", true, "SCHEDULE_H", 70, "DEV-B009");
-
-        seedMed(pharmacy, cardiac, "Telma 40 Tablet (Sample)", "Telmisartan", "telma-40-sample", "Glenmark", "40 mg",
-                "Glenmark Pharmaceuticals", "Telmisartan IP 40 mg", "Tablet", "Strip of 15 Tablets",
-                "Sample prescription blood pressure management tablet.",
-                "196.00", "174.00", true, "SCHEDULE_H", 65, "DEV-B010");
-
-        seedMed(pharmacy, pain, "Pan-D Capsule PR (Sample)", "Pantoprazole + Domperidone", "pan-d-sample", "Alkem", "40 mg / 30 mg",
-                "Alkem Laboratories", "Pantoprazole 40 mg + Domperidone 30 mg SR", "Capsule", "Strip of 15 Capsules",
-                "Sample gastro-protective prescription capsule.",
-                "210.00", "189.00", true, "SCHEDULE_H", 80, "DEV-B011");
-
-        seedMed(pharmacy, vitamins, "Electral ORS Powder (Sample)", "Oral Rehydration Salts", "electral-ors-sample", "FDC", "21.8 g",
-                "FDC Limited", "Sodium Chloride + Potassium Chloride + Sodium Citrate + Dextrose", "Powder", "Sachet 21.8 g",
-                "Sample WHO-formula oral rehydration salts.",
-                "22.00", "20.00", false, "OTC", 150, "DEV-B012");
-
-        seedMed(pharmacy, digestive, "Digene Antacid Gel Mint (Sample)", "Magnesium Hydroxide + Simethicone", "digene-gel-sample", "Abbott", "200 ml",
-                "Abbott India Ltd", "Dried Aluminium Hydroxide + Magnesium Hydroxide + Simethicone", "Syrup", "Bottle of 200 ml",
-                "Fast relief from acidity, heartburn, and indigestion.",
-                "135.00", "118.00", false, "OTC", 90, "DEV-B013");
-
-        seedMed(pharmacy, digestive, "Gelusil MPS Chewable (Sample)", "Aluminium + Magnesium Hydroxide", "gelusil-mps-sample", "Pfizer", "Standard",
-                "Pfizer Limited", "Activated Dimethicone + Magnesium Hydroxide + Aluminium Hydroxide", "Tablet", "Strip of 15 Tablets",
-                "Chewable antacid tablets for gas and acidity relief.",
-                "32.00", "28.00", false, "OTC", 100, "DEV-B014");
-
-        seedMed(pharmacy, dermatology, "Betadine 5% Ointment (Sample)", "Povidone-Iodine", "betadine-ointment-sample", "Win-Medicare", "5% w/w",
-                "Win-Medicare Pvt Ltd", "Povidone-Iodine IP 5% w/w", "Ointment", "Tube of 20 g",
-                "Broad-spectrum antiseptic ointment for minor cuts and wounds.",
-                "115.00", "102.00", false, "OTC", 75, "DEV-B015");
-
-        seedMed(pharmacy, dermatology, "Soframycin Skin Cream (Sample)", "Framycetin Sulphate", "soframycin-cream-sample", "Encube", "1% w/w",
-                "Encube Ethicals", "Framycetin Sulphate IP 1% w/w", "Cream", "Tube of 30 g",
-                "Topical antibacterial cream for minor skin infections and burns.",
-                "62.00", "55.00", false, "OTC", 85, "DEV-B016");
-
-        log.info("[DEV-SEED] Seeded 8 categories and 16 sample catalog medicines with active inventory.");
+    private void seedZonesForAllBengaluruRegions(Pharmacy pharmacy) {
+        seedZonesForRegion(pharmacy, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"),
+                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
+        seedZonesForRegion(pharmacy, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"),
+                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
+        seedZonesForRegion(pharmacy, "East Bengaluru", List.of("560037", "560038", "560048", "560066"),
+                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
+        seedZonesForRegion(pharmacy, "Outer East", List.of("560035", "560093", "560102", "560103"),
+                new BigDecimal("40.00"), new BigDecimal("150.00"), 45);
+        seedZonesForRegion(pharmacy, "North Bengaluru", List.of("560024", "560043", "560063", "560064"),
+                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
+        seedZonesForRegion(pharmacy, "West Bengaluru", List.of("560003", "560010", "560022", "560040"),
+                new BigDecimal("30.00"), new BigDecimal("120.00"), 35);
     }
 
     private void seedZonesForRegion(
@@ -292,95 +341,7 @@ public class DevCatalogSeeder implements ApplicationRunner {
                 .build()));
     }
 
-    private void seedMed(
-            Pharmacy pharmacy,
-            Category category,
-            String name,
-            String genericName,
-            String slug,
-            String brand,
-            String strength,
-            String manufacturer,
-            String composition,
-            String dosageForm,
-            String packSize,
-            String description,
-            String mrp,
-            String selling,
-            boolean rxRequired,
-            String classCode,
-            int qty,
-            String batchNo) {
-        if (medicineRepository.existsBySlug(slug)) {
-            return;
-        }
-        BigDecimal mrpPrice = new BigDecimal(mrp);
-        BigDecimal sellingPrice = new BigDecimal(selling);
-        Medicine med = medicineRepository.save(Medicine.builder()
-                .pharmacy(null)
-                .category(category)
-                .name(name)
-                .genericName(genericName)
-                .slug(slug)
-                .brand(brand)
-                .strength(strength)
-                .manufacturer(manufacturer)
-                .composition(composition)
-                .dosageForm(dosageForm)
-                .packSize(packSize)
-                .description(description)
-                .mrpPrice(mrpPrice)
-                .sellingPrice(sellingPrice)
-                .prescriptionRequired(rxRequired)
-                .classificationCode(classCode)
-                .approvalStatus(MedicineApprovalStatus.APPROVED)
-                .reviewedAt(Instant.now())
-                .active(true)
-                .totalAvailableQuantity(qty)
-                .build());
-
-        PharmacyInventory inv = inventoryRepository.save(PharmacyInventory.builder()
-                .pharmacy(pharmacy)
-                .medicine(med)
-                .mrpPrice(mrpPrice)
-                .sellingPrice(sellingPrice)
-                .availableQuantity(qty)
-                .minimumStock(10)
-                .active(true)
-                .build());
-
-        batchRepository.save(MedicineBatch.builder()
-                .medicine(med)
-                .pharmacy(pharmacy)
-                .inventory(inv)
-                .batchNumber(batchNo)
-                .manufacturingDate(LocalDate.now().minusMonths(2))
-                .expiryDate(LocalDate.now().plusMonths(18))
-                .initialQuantity(qty)
-                .availableQuantity(qty)
-                .reservedQuantity(0)
-                .purchasePrice(sellingPrice.multiply(new BigDecimal("0.75")))
-                .sellingPrice(sellingPrice)
-                .active(true)
-                .build());
-    }
-
-    private void seedZonesForAllBengaluruRegions(Pharmacy pharmacy) {
-        seedZonesForRegion(pharmacy, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"),
-                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
-        seedZonesForRegion(pharmacy, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"),
-                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
-        seedZonesForRegion(pharmacy, "East Bengaluru", List.of("560037", "560038", "560048", "560066"),
-                new BigDecimal("25.00"), new BigDecimal("100.00"), 30);
-        seedZonesForRegion(pharmacy, "Outer East", List.of("560035", "560093", "560102", "560103"),
-                new BigDecimal("40.00"), new BigDecimal("150.00"), 45);
-        seedZonesForRegion(pharmacy, "North Bengaluru", List.of("560024", "560043", "560063", "560064"),
-                new BigDecimal("35.00"), new BigDecimal("150.00"), 40);
-        seedZonesForRegion(pharmacy, "West Bengaluru", List.of("560003", "560010", "560022", "560040"),
-                new BigDecimal("30.00"), new BigDecimal("120.00"), 35);
-    }
-
-    private void ensurePartnerPharmacyAndRiders() {
+    private void ensurePartnerPharmacyAndRiders(Pharmacy centralCare, Map<String, Category> categories) {
         String partnerPwd = (devPartnerPharmacyPassword != null && !devPartnerPharmacyPassword.isBlank())
                 ? devPartnerPharmacyPassword
                 : UUID.randomUUID().toString();
@@ -443,10 +404,6 @@ public class DevCatalogSeeder implements ApplicationRunner {
             });
         }
 
-        Pharmacy centralCare = pharmacyRepository.findAll().stream()
-                .filter(p -> "medexa-central-care-sample".equals(p.getSlug()))
-                .findFirst()
-                .orElse(null);
         if (centralCare != null) {
             if (!pharmacyLicenseRepository.existsByLicenseNumberIgnoreCase("KA-BLR-DL-2025-0014")
                     && pharmacyLicenseRepository.findFirstByPharmacyIdOrderByCreatedAtDesc(centralCare.getId()).isEmpty()) {
@@ -473,50 +430,7 @@ public class DevCatalogSeeder implements ApplicationRunner {
         }
 
         seedZonesForAllBengaluruRegions(vitalMed);
-
-        List<String> starterSlugs = List.of(
-                "dolo-650-sample",
-                "crocin-advance-500-sample",
-                "shelcal-500-sample",
-                "allegra-120-sample",
-                "digene-gel-sample",
-                "betadine-ointment-sample"
-        );
-        int idx = 1;
-        for (String slug : starterSlugs) {
-            int batchSeq = idx++;
-            medicineRepository.findBySlug(slug).ifPresent(med -> {
-                if (inventoryRepository.findByPharmacyIdAndMedicineId(vitalMed.getId(), med.getId()).isEmpty()) {
-                    int qty = 50;
-                    PharmacyInventory inv = inventoryRepository.save(PharmacyInventory.builder()
-                            .pharmacy(vitalMed)
-                            .medicine(med)
-                            .mrpPrice(med.getMrpPrice())
-                            .sellingPrice(med.getSellingPrice())
-                            .availableQuantity(qty)
-                            .minimumStock(10)
-                            .active(true)
-                            .build());
-                    batchRepository.save(MedicineBatch.builder()
-                            .medicine(med)
-                            .pharmacy(vitalMed)
-                            .inventory(inv)
-                            .batchNumber("VM-BLR-" + String.format("%03d", batchSeq))
-                            .manufacturingDate(LocalDate.now().minusMonths(1))
-                            .expiryDate(LocalDate.now().plusMonths(18))
-                            .initialQuantity(qty)
-                            .availableQuantity(qty)
-                            .reservedQuantity(0)
-                            .purchasePrice(med.getSellingPrice().multiply(new BigDecimal("0.75")))
-                            .sellingPrice(med.getSellingPrice())
-                            .active(true)
-                            .build());
-                    Integer total = batchRepository.sumSellableQuantity(med.getId(), LocalDate.now());
-                    med.setTotalAvailableQuantity(total != null ? total : qty);
-                    medicineRepository.save(med);
-                }
-            });
-        }
+        seedCatalogFromJson(categories, centralCare, vitalMed);
 
         Rider whiteFang = seedRider(
                 "whitefang0568@gmail.com",

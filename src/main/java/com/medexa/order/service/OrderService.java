@@ -68,7 +68,7 @@ public class OrderService {
 
     @Transactional
     public OrderResponse cancelCustomerOrder(Long customerId, Long orderId, CancelOrderRequest request) {
-        Order order = orderRepository.findByIdAndCustomerId(orderId, customerId)
+        Order order = orderRepository.findByIdAndCustomerIdForUpdate(orderId, customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
         User customer = userRepository.findById(customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer account not found."));
@@ -173,7 +173,7 @@ public class OrderService {
             Long orderId,
             PharmacyOrderDecisionRequest request) {
         Pharmacy pharmacy = pharmacyService.requireVerifiedActivePharmacy(pharmacyUserId);
-        Order order = orderRepository.findByIdAndPharmacyId(orderId, pharmacy.getId())
+        Order order = orderRepository.findByIdAndPharmacyIdForUpdate(orderId, pharmacy.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Pharmacy order not found."));
 
         if (order.getStatus() != OrderStatus.PLACED) {
@@ -237,7 +237,7 @@ public class OrderService {
             Long orderId,
             PharmacyOrderStatusUpdateRequest request) {
         Pharmacy pharmacy = pharmacyService.requireVerifiedActivePharmacy(pharmacyUserId);
-        Order order = orderRepository.findByIdAndPharmacyId(orderId, pharmacy.getId())
+        Order order = orderRepository.findByIdAndPharmacyIdForUpdate(orderId, pharmacy.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Pharmacy order not found."));
 
         OrderStatus target = request.status();
@@ -339,6 +339,7 @@ public class OrderService {
                         order.getCustomer().getId(),
                         item.getMedicine().getId(),
                         rxId,
+                        order.getPharmacy().getId(),
                         true
                 );
             }
@@ -352,6 +353,7 @@ public class OrderService {
             inventoryService.releaseReservationsForMedicine(
                     checkoutRef,
                     item.getMedicine().getId(),
+                    order.getPharmacy().getId(),
                     actorUserId,
                     reason
             );

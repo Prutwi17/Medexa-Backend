@@ -213,19 +213,22 @@ public class DeliveryAssignmentService {
         }
 
         Order order = delivery.getOrder();
-        if (delivery.getAssignedRider() != null && !delivery.getAssignedRider().getId().equals(rider.getId())) {
-            attemptRepository.findFirstByDeliveryIdAndRiderIdAndStatusOrderByIdDesc(
-                    delivery.getId(), delivery.getAssignedRider().getId(), AssignmentAttemptStatus.OFFERED
-            ).ifPresent(prevAttempt -> {
-                prevAttempt.setStatus(AssignmentAttemptStatus.REASSIGNED);
-                prevAttempt.setRespondedAt(Instant.now());
-                prevAttempt.setRejectionReason("Reassigned by administrator");
-                attemptRepository.save(prevAttempt);
-            });
+        Rider previousRider = delivery.getAssignedRider();
+        if (previousRider != null && !previousRider.getId().equals(rider.getId())) {
+            for (AssignmentAttemptStatus activeStatus : List.of(AssignmentAttemptStatus.OFFERED, AssignmentAttemptStatus.ACCEPTED)) {
+                attemptRepository.findFirstByDeliveryIdAndRiderIdAndStatusOrderByIdDesc(
+                        delivery.getId(), previousRider.getId(), activeStatus
+                ).ifPresent(prevAttempt -> {
+                    prevAttempt.setStatus(AssignmentAttemptStatus.REASSIGNED);
+                    prevAttempt.setRespondedAt(Instant.now());
+                    prevAttempt.setRejectionReason("Reassigned by administrator");
+                    attemptRepository.save(prevAttempt);
+                });
+            }
         }
 
         BigDecimal distanceKm = distanceCalculator.estimateRiderToPharmacyKm(rider, delivery.getPharmacy());
-        return applyRiderAssignment(
+        Delivery updated = applyRiderAssignment(
                 delivery,
                 order,
                 rider,
@@ -236,6 +239,19 @@ public class DeliveryAssignmentService {
                 "Operations Admin",
                 notes != null && !notes.isBlank() ? notes.trim() : "Manually assigned by administrator"
         );
+
+        if (previousRider != null
+                && !previousRider.getId().equals(rider.getId())
+                && previousRider.getAvailabilityStatus() == RiderAvailabilityStatus.ON_DELIVERY) {
+            long remaining = deliveryRepository.countByAssignedRiderIdAndStatusIn(
+                    previousRider.getId(), RiderService.ACTIVE_WORKLOAD_STATUSES
+            );
+            if (remaining == 0) {
+                previousRider.setAvailabilityStatus(RiderAvailabilityStatus.ONLINE);
+                riderRepository.save(previousRider);
+            }
+        }
+        return updated;
     }
 
     @Scheduled(fixedDelayString = "${app.delivery.timeout-sweep-interval-ms:30000}")
@@ -316,6 +332,11 @@ public class DeliveryAssignmentService {
             zonesByRider.computeIfAbsent(zone.getRider().getId(), k -> new java.util.ArrayList<>()).add(zone);
         }
 
+        Map<Long, Long> workloadsByRider = new HashMap<>();
+        for (Object[] row : deliveryRepository.countActiveWorkloadsByRiderIds(riderIds, RiderService.ACTIVE_WORKLOAD_STATUSES)) {
+            workloadsByRider.put((Long) row[0], (Long) row[1]);
+        }
+
         String pickupPostal = delivery.getPickupPostalCode();
         String dropPostal = delivery.getDropPostalCode();
         String pharmacyCity = delivery.getPharmacy().getCity();
@@ -323,7 +344,12 @@ public class DeliveryAssignmentService {
         List<RankedCandidate> candidates = onlineRiders.stream()
                 .filter(r -> !excludedIds.contains(r.getId()))
                 .filter(r -> isZoneEligible(r, zonesByRider.getOrDefault(r.getId(), List.of()), pickupPostal, dropPostal, pharmacyCity))
-                .map(r -> scoreCandidate(r, zonesByRider.getOrDefault(r.getId(), List.of()), delivery, pickupPostal))
+                .map(r -> scoreCandidate(
+                        r,
+                        zonesByRider.getOrDefault(r.getId(), List.of()),
+                        delivery,
+                        pickupPostal,
+                        workloadsByRider.getOrDefault(r.getId(), 0L)))
                 .filter(c -> c != null)
                 .sorted(Comparator.comparing(RankedCandidate::score)
                         .thenComparing(c -> c.distanceKm)
@@ -395,10 +421,8 @@ public class DeliveryAssignmentService {
             Rider rider,
             List<RiderDeliveryZone> zones,
             Delivery delivery,
-            String pickupPostal) {
-        long activeWorkload = deliveryRepository.countByAssignedRiderIdAndStatusIn(
-                rider.getId(), RiderService.ACTIVE_WORKLOAD_STATUSES
-        );
+            String pickupPostal,
+            long activeWorkload) {
         if (activeWorkload >= rider.getMaxConcurrentDeliveries()) {
             return null;
         }

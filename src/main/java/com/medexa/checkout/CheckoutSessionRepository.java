@@ -22,4 +22,8 @@ public interface CheckoutSessionRepository extends JpaRepository<CheckoutSession
     Optional<CheckoutSession> findByCheckoutReferenceForUpdate(@Param("ref") String checkoutReference);
 
     List<CheckoutSession> findByStatusAndExpiresAtBefore(CheckoutStatus status, Instant cutoff);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM CheckoutSession c WHERE c.status = 'AWAITING_PAYMENT' AND c.expiresAt < :cutoff")
+    List<CheckoutSession> findExpiredAwaitingSessionsForUpdate(@Param("cutoff") Instant cutoff);
 }

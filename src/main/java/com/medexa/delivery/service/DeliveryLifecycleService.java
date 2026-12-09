@@ -28,10 +28,12 @@ import com.medexa.order.DeliveryAssignmentStatus;
 import com.medexa.order.Order;
 import com.medexa.order.OrderItem;
 import com.medexa.order.OrderItemRepository;
+import com.medexa.order.OrderPaymentStatus;
 import com.medexa.order.OrderRepository;
 import com.medexa.order.OrderStatus;
 import com.medexa.order.OrderStatusHistory;
 import com.medexa.order.OrderStatusHistoryRepository;
+import com.medexa.order.RefundStatus;
 import com.medexa.order.dto.OrderDtos.OrderStatusHistoryResponse;
 import com.medexa.prescription.service.PrescriptionService;
 import com.medexa.rider.EarningStatus;
@@ -527,13 +529,19 @@ public class DeliveryLifecycleService {
         deliveryRepository.save(delivery);
 
         Order order = delivery.getOrder();
+        OrderStatus prevOrderStatus = order.getStatus();
+        order.setStatus(OrderStatus.FAILED);
         order.setDeliveryAssignmentStatus(DeliveryAssignmentStatus.CANCELLED);
+        if (order.getPaymentStatus() == OrderPaymentStatus.PAID) {
+            order.setRefundEligible(true);
+            order.setRefundStatus(RefundStatus.ELIGIBLE);
+        }
         orderRepository.save(order);
 
         recordOrderHistory(
                 order,
-                order.getStatus(),
-                order.getStatus(),
+                prevOrderStatus,
+                OrderStatus.FAILED,
                 riderUserId,
                 "RIDER",
                 rider.getUser().getFullName(),
@@ -782,6 +790,7 @@ public class DeliveryLifecycleService {
                         order.getCustomer().getId(),
                         item.getMedicine().getId(),
                         rxId,
+                        order.getPharmacy().getId(),
                         true
                 );
             }

@@ -28,6 +28,17 @@ public interface DeliveryRepository extends JpaRepository<Delivery, Long> {
 
     long countByAssignedRiderIdAndStatusIn(Long riderId, Collection<DeliveryStatus> statuses);
 
+    @Query("""
+            SELECT d.assignedRider.id, COUNT(d)
+            FROM Delivery d
+            WHERE d.assignedRider.id IN :riderIds
+              AND d.status IN :statuses
+            GROUP BY d.assignedRider.id
+            """)
+    List<Object[]> countActiveWorkloadsByRiderIds(
+            @Param("riderIds") Collection<Long> riderIds,
+            @Param("statuses") Collection<DeliveryStatus> statuses);
+
     long countByStatus(DeliveryStatus status);
 
     long countByStatusIn(Collection<DeliveryStatus> statuses);

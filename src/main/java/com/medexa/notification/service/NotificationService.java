@@ -1,21 +1,18 @@
 package com.medexa.notification.service;
 
-import com.medexa.auth.config.MailProperties;
 import com.medexa.common.exception.ResourceNotFoundException;
 import com.medexa.notification.Notification;
 import com.medexa.notification.NotificationRepository;
 import com.medexa.notification.NotificationType;
 import com.medexa.notification.dto.NotificationDtos.NotificationResponse;
 import com.medexa.notification.dto.NotificationDtos.UnreadCountResponse;
-import com.medexa.user.UserRepository;
+import com.medexa.notification.service.NotificationEmailDispatcher.NotificationEmailEvent;
 import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,9 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class NotificationService {
 
     private final NotificationRepository notificationRepository;
-    private final UserRepository userRepository;
-    private final ObjectProvider<JavaMailSender> mailSenderProvider;
-    private final MailProperties mailProperties;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public NotificationResponse send(
@@ -59,7 +54,7 @@ public class NotificationService {
             String referenceType,
             Long referenceId) {
         NotificationResponse saved = send(userId, type, title, message, referenceType, referenceId);
-        dispatchEmailSafely(userId, title, message);
+        eventPublisher.publishEvent(new NotificationEmailEvent(userId, title, message));
         return saved;
     }
 
@@ -113,27 +108,6 @@ public class NotificationService {
     @Transactional(readOnly = true)
     public UnreadCountResponse getUnreadCount(Long userId) {
         return new UnreadCountResponse(notificationRepository.countByUserIdAndReadFalse(userId));
-    }
-
-    private void dispatchEmailSafely(Long userId, String subject, String body) {
-        try {
-            JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
-            if (!mailProperties.isEnabled() || mailSender == null) {
-                return;
-            }
-            userRepository.findById(userId).ifPresent(user -> {
-                if (user.getEmail() != null && !user.getEmail().isBlank()) {
-                    SimpleMailMessage mail = new SimpleMailMessage();
-                    mail.setFrom(mailProperties.getFromAddress());
-                    mail.setTo(user.getEmail());
-                    mail.setSubject("[Medexa] " + subject);
-                    mail.setText("Hello " + user.getFullName() + ",\n\n" + body + "\n\n— Medexa Team");
-                    mailSender.send(mail);
-                }
-            });
-        } catch (Exception ex) {
-            log.warn("Failed to dispatch notification email to user {}: {}", userId, ex.getMessage());
-        }
     }
 
     private String truncate(String value, int maxLen) {

@@ -295,6 +295,17 @@ public class InventoryService {
             int requestedQuantity,
             Instant expiresAt,
             Long actorUserId) {
+        return reserveStockFefo(reservationKey, medicineId, null, requestedQuantity, expiresAt, actorUserId);
+    }
+
+    @Transactional
+    public List<BatchAllocation> reserveStockFefo(
+            String reservationKey,
+            Long medicineId,
+            Long pharmacyId,
+            int requestedQuantity,
+            Instant expiresAt,
+            Long actorUserId) {
         if (requestedQuantity <= 0) {
             throw new BadRequestException("Reservation quantity must be positive.");
         }
@@ -303,7 +314,9 @@ public class InventoryService {
                 .orElseThrow(() -> new ResourceNotFoundException("Medicine not found."));
 
         LocalDate today = LocalDate.now();
-        List<MedicineBatch> eligibleBatches = batchRepository.findEligibleBatchesForUpdate(medicineId, today);
+        List<MedicineBatch> eligibleBatches = pharmacyId != null
+                ? batchRepository.findEligibleBatchesForPharmacyForUpdate(medicineId, pharmacyId, today)
+                : batchRepository.findEligibleBatchesForUpdate(medicineId, today);
 
         int remaining = requestedQuantity;
         List<BatchAllocation> allocations = new ArrayList<>();
@@ -448,9 +461,20 @@ public class InventoryService {
             Long medicineId,
             Long actorUserId,
             String reason) {
+        releaseReservationsForMedicine(reservationKey, medicineId, null, actorUserId, reason);
+    }
+
+    @Transactional
+    public void releaseReservationsForMedicine(
+            String reservationKey,
+            Long medicineId,
+            Long pharmacyId,
+            Long actorUserId,
+            String reason) {
         List<StockReservation> active = reservationRepository.findActiveByReservationKeyForUpdate(reservationKey)
                 .stream()
                 .filter(r -> r.getMedicine().getId().equals(medicineId))
+                .filter(r -> pharmacyId == null || r.getPharmacy().getId().equals(pharmacyId))
                 .toList();
         if (!active.isEmpty()) {
             Instant now = Instant.now();
@@ -486,7 +510,10 @@ public class InventoryService {
         }
 
         List<StockReservation> committed = reservationRepository
-                .findCommittedByKeyAndMedicineForUpdate(reservationKey, medicineId);
+                .findCommittedByKeyAndMedicineForUpdate(reservationKey, medicineId)
+                .stream()
+                .filter(r -> pharmacyId == null || r.getPharmacy().getId().equals(pharmacyId))
+                .toList();
         if (committed.isEmpty()) {
             return;
         }

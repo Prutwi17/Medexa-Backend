@@ -19,6 +19,8 @@ import com.medexa.checkout.service.CouponService.CouponEvaluation;
 import com.medexa.common.exception.BadRequestException;
 import com.medexa.common.exception.BusinessRuleException;
 import com.medexa.common.exception.ResourceNotFoundException;
+import com.medexa.inventory.PharmacyInventory;
+import com.medexa.inventory.PharmacyInventoryRepository;
 import com.medexa.inventory.dto.InventoryDtos.BatchAllocation;
 import com.medexa.inventory.service.InventoryService;
 import com.medexa.medicine.Medicine;
@@ -90,6 +92,7 @@ public class CheckoutService {
     private final MedicineClassificationService classificationService;
     private final PrescriptionService prescriptionService;
     private final InventoryService inventoryService;
+    private final PharmacyInventoryRepository pharmacyInventoryRepository;
     private final CouponService couponService;
     private final OrderService orderService;
     private final PaymentRepository paymentRepository;
@@ -296,11 +299,21 @@ public class CheckoutService {
                 Medicine med = ci.getMedicine();
                 MedicineClassificationRule rule = group.itemRules().get(med.getId());
                 boolean itemRx = med.isPrescriptionRequired() || (rule != null && rule.isPrescriptionRequired());
+                PharmacyInventory offer = pharmacyInventoryRepository
+                        .findByPharmacyIdAndMedicineId(group.pharmacy().getId(), med.getId())
+                        .orElse(null);
+                BigDecimal unitSellingPrice = offer != null && offer.getSellingPrice() != null
+                        ? offer.getSellingPrice()
+                        : med.getSellingPrice();
+                BigDecimal unitMrpPrice = offer != null && offer.getMrpPrice() != null
+                        ? offer.getMrpPrice()
+                        : med.getMrpPrice();
 
-                // Transactional FEFO stock reservation using pessimistic DB locking
+                // Transactional FEFO stock reservation scoped to dispensing pharmacy
                 List<BatchAllocation> allocations = inventoryService.reserveStockFefo(
                         checkoutRef,
                         med.getId(),
+                        group.pharmacy().getId(),
                         ci.getQuantity(),
                         expiresAt,
                         customerId
@@ -310,7 +323,7 @@ public class CheckoutService {
                         .map(a -> a.batchNumber() + " (exp " + a.expiryDate() + "): " + a.quantityAllocated())
                         .collect(Collectors.joining(", "));
 
-                BigDecimal lineSubtotal = med.getSellingPrice().multiply(BigDecimal.valueOf(ci.getQuantity()))
+                BigDecimal lineSubtotal = unitSellingPrice.multiply(BigDecimal.valueOf(ci.getQuantity()))
                         .setScale(2, RoundingMode.HALF_UP);
                 BigDecimal lineDiscount = prorate(lineSubtotal, group.itemsSubtotal(), group.discountAllocated());
                 BigDecimal lineTaxable = lineSubtotal.subtract(lineDiscount).max(BigDecimal.ZERO);
@@ -329,8 +342,8 @@ public class CheckoutService {
                         .classificationCode(rule != null ? rule.getClassificationCode() : "OTC")
                         .prescriptionRequired(itemRx)
                         .quantity(ci.getQuantity())
-                        .mrpPrice(med.getMrpPrice())
-                        .unitPrice(med.getSellingPrice())
+                        .mrpPrice(unitMrpPrice)
+                        .unitPrice(unitSellingPrice)
                         .lineSubtotal(lineSubtotal)
                         .discountAllocated(lineDiscount)
                         .taxAmount(lineTax)
@@ -575,6 +588,13 @@ public class CheckoutService {
         }
 
         String gatewayStatus = snapshot.status() != null ? snapshot.status().toLowerCase() : "created";
+
+        if (!"captured".equals(gatewayStatus)
+                && session.getStatus() == CheckoutStatus.AWAITING_PAYMENT
+                && session.getExpiresAt().isBefore(Instant.now())) {
+            markSessionExpiredInternal(session, "Checkout reservation window expired without payment capture.");
+            throw new BusinessRuleException("Checkout session expired. Reserved stock has been released.");
+        }
 
         if ("captured".equals(gatewayStatus)) {
             if (session.getStatus() != CheckoutStatus.AWAITING_PAYMENT && session.getStatus() != CheckoutStatus.PAID) {
@@ -863,7 +883,8 @@ public class CheckoutService {
                                 oi.getMedicine().getId(),
                                 oi.getPrescription().getId(),
                                 child.getId(),
-                                child.getOrderNumber()
+                                child.getOrderNumber(),
+                                child.getPharmacy()
                         );
                     }
                 }
@@ -1009,22 +1030,15 @@ public class CheckoutService {
 
     @Transactional
     public int expireTimedOutCheckouts() {
-        Set<String> expiredReservationKeys = inventoryService.releaseExpiredReservations();
         List<CheckoutSession> staleSessions = checkoutRepository
-                .findByStatusAndExpiresAtBefore(CheckoutStatus.AWAITING_PAYMENT, Instant.now());
+                .findExpiredAwaitingSessionsForUpdate(Instant.now());
 
         int count = 0;
         for (CheckoutSession session : staleSessions) {
-            if (!expiredReservationKeys.contains(session.getCheckoutReference())) {
-                inventoryService.releaseReservations(
-                        session.getCheckoutReference(),
-                        null,
-                        "Checkout reservation expired automatically"
-                );
-            }
             markSessionExpiredInternal(session, "Checkout reservation window expired without payment confirmation.");
             count++;
         }
+        inventoryService.releaseExpiredReservations();
         return count;
     }
 
@@ -1082,10 +1096,21 @@ public class CheckoutService {
             itemsByPharmacy.computeIfAbsent(item.getPharmacy().getId(), k -> new ArrayList<>()).add(item);
         }
 
+        Map<String, PharmacyInventory> offersByPharmacyMed = new LinkedHashMap<>();
+        for (CartItem item : items) {
+            pharmacyInventoryRepository
+                    .findByPharmacyIdAndMedicineId(item.getPharmacy().getId(), item.getMedicine().getId())
+                    .ifPresent(offer -> offersByPharmacyMed.put(offerKey(item.getPharmacy().getId(), item.getMedicine().getId()), offer));
+        }
+
         BigDecimal totalItemsSubtotal = BigDecimal.ZERO;
         for (CartItem item : items) {
+            PharmacyInventory offer = offersByPharmacyMed.get(
+                    offerKey(item.getPharmacy().getId(), item.getMedicine().getId())
+            );
+            BigDecimal unitPrice = resolveCheckoutSellingPrice(item.getMedicine(), offer);
             totalItemsSubtotal = totalItemsSubtotal.add(
-                    item.getMedicine().getSellingPrice().multiply(BigDecimal.valueOf(item.getQuantity()))
+                    unitPrice.multiply(BigDecimal.valueOf(item.getQuantity()))
             );
         }
         totalItemsSubtotal = totalItemsSubtotal.setScale(2, RoundingMode.HALF_UP);
@@ -1135,9 +1160,15 @@ public class CheckoutService {
                     groupBlockers.add(med.getName() + " is not approved or active in the catalog.");
                 }
 
-                int available = med.getTotalAvailableQuantity() != null ? med.getTotalAvailableQuantity() : 0;
+                PharmacyInventory offer = offersByPharmacyMed.get(offerKey(pharmacy.getId(), med.getId()));
+                int available = offer != null
+                        ? (offer.isActive() && offer.getAvailableQuantity() != null ? offer.getAvailableQuantity() : 0)
+                        : (med.getPharmacy() != null && med.getPharmacy().getId().equals(pharmacy.getId())
+                                ? (med.getTotalAvailableQuantity() != null ? med.getTotalAvailableQuantity() : 0)
+                                : 0);
                 if (available < ci.getQuantity()) {
-                    groupBlockers.add(med.getName() + " has only " + available + " unit(s) available.");
+                    groupBlockers.add(med.getName() + " has only " + available + " unit(s) available at "
+                            + pharmacy.getPharmacyName() + ".");
                 }
 
                 int maxUnits = rule != null ? rule.getMaxUnitsPerOrder() : 50;
@@ -1148,14 +1179,16 @@ public class CheckoutService {
                 boolean rxRequired = med.isPrescriptionRequired() || (rule != null && rule.isPrescriptionRequired());
                 if (rxRequired) {
                     Long rxId = ci.getPrescription() != null ? ci.getPrescription().getId() : null;
-                    var rxEligibility = prescriptionService.checkDispatchEligibility(customerId, med.getId(), rxId, false);
+                    var rxEligibility = prescriptionService.checkDispatchEligibility(
+                            customerId, med.getId(), rxId, pharmacy.getId(), false);
                     if (!rxEligibility.eligible()) {
                         groupBlockers.add(rxEligibility.reason());
                     }
                 }
 
+                BigDecimal unitPrice = resolveCheckoutSellingPrice(med, offer);
                 groupSubtotal = groupSubtotal.add(
-                        med.getSellingPrice().multiply(BigDecimal.valueOf(ci.getQuantity()))
+                        unitPrice.multiply(BigDecimal.valueOf(ci.getQuantity()))
                 );
             }
             groupSubtotal = groupSubtotal.setScale(2, RoundingMode.HALF_UP);
@@ -1275,6 +1308,14 @@ public class CheckoutService {
             sb.append(" (").append(addr.getLandmark()).append(")");
         }
         return sb.toString();
+    }
+
+    private String offerKey(Long pharmacyId, Long medicineId) {
+        return pharmacyId + ":" + medicineId;
+    }
+
+    private BigDecimal resolveCheckoutSellingPrice(Medicine med, PharmacyInventory offer) {
+        return offer != null && offer.getSellingPrice() != null ? offer.getSellingPrice() : med.getSellingPrice();
     }
 
     private CheckoutSessionResponse buildCheckoutResponse(CheckoutSession session) {

@@ -126,7 +126,19 @@ public class CouponService {
             return;
         }
         couponRepository.findByCodeIgnoreCaseForUpdate(code.trim()).ifPresent(coupon -> {
-            coupon.setUsedCount((coupon.getUsedCount() != null ? coupon.getUsedCount() : 0) + 1);
+            int used = coupon.getUsedCount() != null ? coupon.getUsedCount() : 0;
+            if (coupon.getUsageLimit() != null && used >= coupon.getUsageLimit()) {
+                throw new BusinessRuleException("Coupon '" + coupon.getCode() + "' has reached its redemption limit.");
+            }
+            if (customerId != null && coupon.getMaxUsesPerCustomer() != null) {
+                long customerUses = couponUsageRepository.countByCouponIdAndCustomerId(coupon.getId(), customerId);
+                if (customerUses >= coupon.getMaxUsesPerCustomer()) {
+                    throw new BusinessRuleException(
+                            "You have already reached the usage limit for coupon '" + coupon.getCode() + "'."
+                    );
+                }
+            }
+            coupon.setUsedCount(used + 1);
             Coupon savedCoupon = couponRepository.save(coupon);
 
             if (customerId != null) {
