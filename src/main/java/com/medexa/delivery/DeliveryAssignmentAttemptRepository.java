@@ -28,4 +28,11 @@ public interface DeliveryAssignmentAttemptRepository extends JpaRepository<Deliv
               AND a.status IN ('REJECTED', 'TIMED_OUT')
             """)
     List<Long> findDeclinedOrTimedOutRiderIds(@Param("deliveryId") Long deliveryId);
+
+    @Query("""
+            SELECT DISTINCT a.delivery.id FROM DeliveryAssignmentAttempt a
+            WHERE a.rider.id = :riderId
+              AND a.status = 'REJECTED'
+            """)
+    List<Long> findDeclinedDeliveryIdsByRider(@Param("riderId") Long riderId);
 }

@@ -140,6 +140,7 @@ public interface DeliveryRepository extends JpaRepository<Delivery, Long> {
             JOIN FETCH d.customer c
             WHERE d.assignedRider IS NULL
               AND d.status IN ('WAITING_FOR_RIDER', 'REASSIGNMENT_REQUIRED')
+              AND o.status = 'READY_FOR_PICKUP'
             ORDER BY d.createdAt ASC, d.id ASC
             """)
     List<Delivery> findUnassignedOpenDeliveriesWithRefs();

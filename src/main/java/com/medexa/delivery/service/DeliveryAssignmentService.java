@@ -29,11 +29,15 @@ import com.medexa.rider.service.RiderService;
 import com.medexa.user.AccountStatus;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,6 +53,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class DeliveryAssignmentService {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    public static final int RECEIPT_CODE_VALID_HOURS = 72;
+    public static final int MAX_ACTIVE_DELIVERIES_PER_RIDER = 1;
+
     private final DeliveryRepository deliveryRepository;
     private final DeliveryAssignmentAttemptRepository attemptRepository;
     private final DeliveryEventRepository eventRepository;
@@ -59,6 +67,52 @@ public class DeliveryAssignmentService {
     private final DistanceCalculator distanceCalculator;
     private final DeliveryProperties deliveryProperties;
     private final NotificationService notificationService;
+
+    @Transactional
+    public Delivery initializePaidOrderDeliveryWithOtp(Order order) {
+        Instant now = Instant.now();
+        Delivery delivery = deliveryRepository.findByOrderIdForUpdate(order.getId())
+                .orElseGet(() -> createDeliveryRecord(order, "Delivery record created on payment"));
+
+        if (delivery.getCustomerOtpCode() == null
+                || delivery.getOtpHash() == null
+                || delivery.getOtpExpiresAt() == null
+                || delivery.getOtpExpiresAt().isBefore(now)) {
+            issueDeliveryCode(delivery, now, RECEIPT_CODE_VALID_HOURS);
+            delivery = deliveryRepository.save(delivery);
+            recordDeliveryEvent(
+                    delivery,
+                    "DELIVERY_CODE_GENERATED",
+                    delivery.getStatus(),
+                    delivery.getStatus(),
+                    order.getCustomer().getId(),
+                    "SYSTEM",
+                    "Medexa Checkout",
+                    "6-digit delivery code generated for customer receipt"
+            );
+        }
+        return delivery;
+    }
+
+    public void issueDeliveryCode(Delivery delivery, Instant now, int validHours) {
+        int codeNum = 100000 + SECURE_RANDOM.nextInt(900000);
+        String otp = String.valueOf(codeNum);
+        delivery.setCustomerOtpCode(otp);
+        delivery.setOtpHash(sha256(delivery.getDeliveryReference() + "|" + otp));
+        delivery.setOtpExpiresAt(now.plus(validHours, ChronoUnit.HOURS));
+        delivery.setOtpAttempts(0);
+        delivery.setMaxOtpAttempts(deliveryProperties.getMaxOtpAttempts());
+    }
+
+    public static String sha256(String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Unable to hash delivery code.", ex);
+        }
+    }
 
     @Transactional
     public Delivery initiateOrRetryAssignment(Long orderId) {
@@ -73,7 +127,7 @@ public class DeliveryAssignmentService {
         }
 
         Delivery delivery = deliveryRepository.findByOrderIdForUpdate(orderId)
-                .orElseGet(() -> createDeliveryRecord(order));
+                .orElseGet(() -> createDeliveryRecord(order, "Delivery queue initialized when order marked READY_FOR_PICKUP"));
 
         if (delivery.getStatus() == DeliveryStatus.ACCEPTED
                 || delivery.getStatus() == DeliveryStatus.PICKED_UP
@@ -82,7 +136,83 @@ public class DeliveryAssignmentService {
             return delivery;
         }
 
-        return assignBestAvailableRider(delivery, order, null);
+        Instant now = Instant.now();
+        if (delivery.getCustomerOtpCode() == null
+                || delivery.getOtpHash() == null
+                || delivery.getOtpExpiresAt() == null
+                || delivery.getOtpExpiresAt().isBefore(now)) {
+            issueDeliveryCode(delivery, now, RECEIPT_CODE_VALID_HOURS);
+        }
+
+        return broadcastAvailableDeliveryToRiders(delivery, order);
+    }
+
+    private Delivery broadcastAvailableDeliveryToRiders(Delivery delivery, Order order) {
+        DeliveryStatus prev = delivery.getStatus();
+        DeliveryStatus target = delivery.getAssignmentAttempts() > 0
+                ? DeliveryStatus.REASSIGNMENT_REQUIRED
+                : DeliveryStatus.WAITING_FOR_RIDER;
+
+        delivery.setAssignedRider(null);
+        delivery.setStatus(target);
+        delivery.setAssignmentExpiresAt(null);
+        delivery = deliveryRepository.save(delivery);
+
+        if (order.getStatus() == OrderStatus.RIDER_ASSIGNED) {
+            order.setStatus(OrderStatus.READY_FOR_PICKUP);
+        }
+        order.setDeliveryAssignmentStatus(DeliveryAssignmentStatus.AWAITING_PICKUP);
+        orderRepository.save(order);
+
+        recordDeliveryEvent(
+                delivery,
+                "OPEN_TO_RIDERS",
+                prev,
+                target,
+                null,
+                "SYSTEM",
+                "Dispatch Queue",
+                "Order " + order.getOrderNumber() + " is ready for pickup and visible to online riders."
+        );
+
+        Set<Long> excludedIds = new HashSet<>(attemptRepository.findDeclinedOrTimedOutRiderIds(delivery.getId()));
+        List<Rider> onlineRiders = riderRepository.findAllEligibleOnlineRiders();
+        if (!onlineRiders.isEmpty()) {
+            List<Long> riderIds = onlineRiders.stream().map(Rider::getId).toList();
+            Map<Long, List<RiderDeliveryZone>> zonesByRider = new HashMap<>();
+            for (RiderDeliveryZone zone : zoneRepository.findByRiderIdInAndActiveTrue(riderIds)) {
+                zonesByRider.computeIfAbsent(zone.getRider().getId(), k -> new java.util.ArrayList<>()).add(zone);
+            }
+            Map<Long, Long> workloadsByRider = new HashMap<>();
+            for (Object[] row : deliveryRepository.countActiveWorkloadsByRiderIds(riderIds, RiderService.ACTIVE_WORKLOAD_STATUSES)) {
+                workloadsByRider.put((Long) row[0], (Long) row[1]);
+            }
+
+            String pickupPostal = delivery.getPickupPostalCode();
+            String dropPostal = delivery.getDropPostalCode();
+            String pharmacyCity = delivery.getPharmacy().getCity();
+
+            for (Rider candidate : onlineRiders) {
+                if (excludedIds.contains(candidate.getId())) {
+                    continue;
+                }
+                if (workloadsByRider.getOrDefault(candidate.getId(), 0L) >= MAX_ACTIVE_DELIVERIES_PER_RIDER) {
+                    continue;
+                }
+                if (!isZoneEligible(candidate, zonesByRider.getOrDefault(candidate.getId(), List.of()), pickupPostal, dropPostal, pharmacyCity)) {
+                    continue;
+                }
+                notificationService.sendAndEmail(
+                        candidate.getUser().getId(),
+                        NotificationType.DELIVERY_ASSIGNED,
+                        "New Pickup Available",
+                        "Order " + order.getOrderNumber() + " from " + delivery.getPharmacy().getPharmacyName() + " is ready for pickup.",
+                        "DELIVERY",
+                        delivery.getId()
+                );
+            }
+        }
+        return delivery;
     }
 
     @Transactional(readOnly = true)
@@ -91,8 +221,10 @@ public class DeliveryAssignmentService {
                 || rider.getUser().getAccountStatus() != AccountStatus.ACTIVE) {
             return List.of();
         }
+        Set<Long> declinedDeliveryIds = new HashSet<>(attemptRepository.findDeclinedDeliveryIdsByRider(rider.getId()));
         List<RiderDeliveryZone> activeZones = zoneRepository.findByRiderIdInAndActiveTrue(List.of(rider.getId()));
         return deliveryRepository.findUnassignedOpenDeliveriesWithRefs().stream()
+                .filter(d -> !declinedDeliveryIds.contains(d.getId()))
                 .filter(d -> isZoneEligible(
                         rider,
                         activeZones,
@@ -105,15 +237,13 @@ public class DeliveryAssignmentService {
     @Transactional
     public Delivery claimDeliveryByRider(Rider rider, Long deliveryId) {
         if (rider.getAvailabilityStatus() == RiderAvailabilityStatus.OFFLINE) {
-            throw new BusinessRuleException("Switch your status to ONLINE before claiming a pickup.");
+            throw new BusinessRuleException("Switch your status to ONLINE before accepting an order.");
         }
         long activeWorkload = deliveryRepository.countByAssignedRiderIdAndStatusIn(
                 rider.getId(), RiderService.ACTIVE_WORKLOAD_STATUSES
         );
-        if (activeWorkload >= rider.getMaxConcurrentDeliveries()) {
-            throw new BusinessRuleException(
-                    "Maximum concurrent deliveries reached (" + rider.getMaxConcurrentDeliveries() + ")."
-            );
+        if (activeWorkload >= MAX_ACTIVE_DELIVERIES_PER_RIDER) {
+            throw new BusinessRuleException("Complete your current delivery before accepting another order.");
         }
 
         Delivery delivery = deliveryRepository.findByIdForUpdate(deliveryId)
@@ -122,7 +252,10 @@ public class DeliveryAssignmentService {
         if (delivery.getAssignedRider() != null
                 || (delivery.getStatus() != DeliveryStatus.WAITING_FOR_RIDER
                 && delivery.getStatus() != DeliveryStatus.REASSIGNMENT_REQUIRED)) {
-            throw new BusinessRuleException("This pickup has already been assigned or claimed.");
+            throw new BusinessRuleException("This order has already been accepted by another rider.");
+        }
+        if (delivery.getOrder().getStatus() != OrderStatus.READY_FOR_PICKUP) {
+            throw new BusinessRuleException("Order is not ready for pickup yet.");
         }
 
         List<RiderDeliveryZone> activeZones = zoneRepository.findByRiderIdInAndActiveTrue(List.of(rider.getId()));
@@ -190,12 +323,51 @@ public class DeliveryAssignmentService {
                 order.getCustomer().getId(),
                 NotificationType.DELIVERY_ASSIGNED,
                 "Rider Assigned",
-                "Rider " + rider.getUser().getFullName() + " has claimed and accepted pickup for order " + order.getOrderNumber() + ".",
+                "Rider " + rider.getUser().getFullName() + " accepted your order " + order.getOrderNumber() + ".",
                 "DELIVERY",
                 delivery.getId()
         );
 
         return delivery;
+    }
+
+    @Transactional
+    public void declineOpenDeliveryByRider(Rider rider, Long deliveryId) {
+        Delivery delivery = deliveryRepository.findByIdForUpdate(deliveryId)
+                .orElseThrow(() -> new ResourceNotFoundException("Delivery record not found."));
+
+        if (delivery.getAssignedRider() != null
+                || (delivery.getStatus() != DeliveryStatus.WAITING_FOR_RIDER
+                && delivery.getStatus() != DeliveryStatus.REASSIGNMENT_REQUIRED)) {
+            throw new BusinessRuleException("This order is no longer available.");
+        }
+
+        if (attemptRepository.findFirstByDeliveryIdAndRiderIdAndStatusOrderByIdDesc(
+                delivery.getId(), rider.getId(), AssignmentAttemptStatus.REJECTED).isEmpty()) {
+            Instant now = Instant.now();
+            BigDecimal distanceKm = distanceCalculator.estimateRiderToPharmacyKm(rider, delivery.getPharmacy());
+            attemptRepository.save(DeliveryAssignmentAttempt.builder()
+                    .delivery(delivery)
+                    .rider(rider)
+                    .attemptNumber(delivery.getAssignmentAttempts() + 1)
+                    .status(AssignmentAttemptStatus.REJECTED)
+                    .distanceKm(distanceKm)
+                    .offeredAt(now)
+                    .respondedAt(now)
+                    .rejectionReason("Cancelled by rider")
+                    .build());
+
+            recordDeliveryEvent(
+                    delivery,
+                    "RIDER_DECLINED_OPEN_PICKUP",
+                    delivery.getStatus(),
+                    delivery.getStatus(),
+                    rider.getUser().getId(),
+                    "RIDER",
+                    rider.getUser().getFullName(),
+                    "Rider " + rider.getUser().getFullName() + " declined open pickup for " + delivery.getOrder().getOrderNumber()
+            );
+        }
     }
 
     @Transactional
@@ -375,7 +547,7 @@ public class DeliveryAssignmentService {
         );
     }
 
-    private Delivery createDeliveryRecord(Order order) {
+    private Delivery createDeliveryRecord(Order order, String eventNotes) {
         String ref = "DLV-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         Delivery delivery = Delivery.builder()
                 .deliveryReference(ref)
@@ -395,8 +567,8 @@ public class DeliveryAssignmentService {
                 DeliveryStatus.WAITING_FOR_RIDER,
                 null,
                 "SYSTEM",
-                "Auto Dispatcher",
-                "Delivery queue initialized when order marked READY_FOR_PICKUP"
+                "Medexa Dispatch",
+                eventNotes
         );
         return delivery;
     }
@@ -423,7 +595,7 @@ public class DeliveryAssignmentService {
             Delivery delivery,
             String pickupPostal,
             long activeWorkload) {
-        if (activeWorkload >= rider.getMaxConcurrentDeliveries()) {
+        if (activeWorkload >= MAX_ACTIVE_DELIVERIES_PER_RIDER) {
             return null;
         }
 

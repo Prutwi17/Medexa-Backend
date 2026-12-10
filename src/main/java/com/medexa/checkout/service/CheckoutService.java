@@ -42,6 +42,8 @@ import com.medexa.pharmacy.PharmacyDeliveryZoneRepository;
 import com.medexa.pharmacy.VerificationStatus;
 import com.medexa.prescription.service.PrescriptionService;
 import com.medexa.invoice.service.InvoiceService;
+import com.medexa.delivery.Delivery;
+import com.medexa.delivery.service.DeliveryAssignmentService;
 import com.medexa.notification.NotificationType;
 import com.medexa.notification.service.NotificationService;
 import com.medexa.payment.Payment;
@@ -103,6 +105,7 @@ public class CheckoutService {
     private final CheckoutProperties checkoutProperties;
     private final RazorpayProperties razorpayProperties;
     private final NotificationService notificationService;
+    private final DeliveryAssignmentService deliveryAssignmentService;
 
     private record ComputedCartPlan(
             User customer,
@@ -890,12 +893,14 @@ public class CheckoutService {
                 }
 
                 invoiceService.ensureInvoiceIssued(child);
+                Delivery initializedDelivery = deliveryAssignmentService.initializePaidOrderDeliveryWithOtp(child);
 
                 notificationService.sendAndEmail(
                         customerId,
                         NotificationType.ORDER_CONFIRMED,
                         "Order Confirmed: " + child.getOrderNumber(),
-                        "Your order " + child.getOrderNumber() + " from " + child.getPharmacy().getPharmacyName() + " has been confirmed.",
+                        "Your order " + child.getOrderNumber() + " from " + child.getPharmacy().getPharmacyName()
+                                + " is confirmed. Delivery code: " + initializedDelivery.getCustomerOtpCode() + ".",
                         "ORDER",
                         child.getId()
                 );
