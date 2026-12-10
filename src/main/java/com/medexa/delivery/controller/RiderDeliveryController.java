@@ -58,14 +58,23 @@ public class RiderDeliveryController {
     }
 
     @PostMapping("/{deliveryId}/claim")
-    @Operation(summary = "Claim an open unassigned pharmacy pickup")
+    @Operation(summary = "Accept an open unassigned pharmacy pickup")
     public ApiResponse<RiderDeliveryResponse> claim(
             @AuthenticationPrincipal MedexaUserPrincipal principal,
             @PathVariable Long deliveryId) {
         return ApiResponse.ok(
-                "Pickup claimed. Proceed to the pharmacy to confirm pickup.",
+                "Order accepted. Pick it up from the pharmacy.",
                 deliveryLifecycleService.claimOpenDelivery(principal.getUserId(), deliveryId)
         );
+    }
+
+    @PostMapping("/{deliveryId}/decline")
+    @Operation(summary = "Decline an open unassigned pharmacy pickup")
+    public ApiResponse<Void> decline(
+            @AuthenticationPrincipal MedexaUserPrincipal principal,
+            @PathVariable Long deliveryId) {
+        deliveryLifecycleService.declineOpenDelivery(principal.getUserId(), deliveryId);
+        return ApiResponse.ok("Order hidden from your queue.", null);
     }
 
     @GetMapping

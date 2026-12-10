@@ -48,10 +48,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -67,8 +64,6 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 @RequiredArgsConstructor
 public class DeliveryLifecycleService {
-
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final DeliveryRepository deliveryRepository;
     private final DeliveryAssignmentAttemptRepository attemptRepository;
@@ -108,6 +103,12 @@ public class DeliveryLifecycleService {
         Rider rider = riderService.requireApprovedActiveRider(riderUserId);
         Delivery claimed = assignmentService.claimDeliveryByRider(rider, deliveryId);
         return toRiderResponse(claimed, rider);
+    }
+
+    @Transactional
+    public void declineOpenDelivery(Long riderUserId, Long deliveryId) {
+        Rider rider = riderService.requireApprovedActiveRider(riderUserId);
+        assignmentService.declineOpenDeliveryByRider(rider, deliveryId);
     }
 
     @Transactional(readOnly = true)
@@ -279,7 +280,17 @@ public class DeliveryLifecycleService {
             riderRepository.save(rider);
         }
 
-        issueDeliveryOtpInternal(delivery, now);
+        boolean codeActive = delivery.getCustomerOtpCode() != null
+                && delivery.getOtpHash() != null
+                && delivery.getOtpExpiresAt() != null
+                && delivery.getOtpExpiresAt().isAfter(now);
+        if (!codeActive) {
+            assignmentService.issueDeliveryCode(
+                    delivery,
+                    now,
+                    DeliveryAssignmentService.RECEIPT_CODE_VALID_HOURS
+            );
+        }
         delivery.setStatus(DeliveryStatus.OUT_FOR_DELIVERY);
         delivery.setOutForDeliveryAt(now);
         deliveryRepository.save(delivery);
@@ -296,7 +307,7 @@ public class DeliveryLifecycleService {
                 riderUserId,
                 "RIDER",
                 rider.getUser().getFullName(),
-                "Rider is out for delivery; customer 6-digit delivery OTP generated."
+                "Rider is out for delivery."
         );
 
         assignmentService.recordDeliveryEvent(
@@ -307,14 +318,14 @@ public class DeliveryLifecycleService {
                 riderUserId,
                 "RIDER",
                 rider.getUser().getFullName(),
-                "Out for doorstep delivery; OTP issued (valid until " + delivery.getOtpExpiresAt() + ")"
+                "Out for delivery; 6-digit delivery code active until " + delivery.getOtpExpiresAt()
         );
 
         notificationService.sendAndEmail(
                 order.getCustomer().getId(),
                 NotificationType.DELIVERY_STATUS,
                 "Order Out for Delivery",
-                "Your order " + order.getOrderNumber() + " is out for delivery. Share your 6-digit delivery OTP with the rider upon arrival.",
+                "Your order " + order.getOrderNumber() + " is out for delivery. Share your 6-digit delivery code with the rider on arrival.",
                 "DELIVERY",
                 delivery.getId()
         );
@@ -396,7 +407,9 @@ public class DeliveryLifecycleService {
             throw new BusinessRuleException("Maximum OTP verification attempts reached. Ask customer to generate a fresh OTP.");
         }
 
-        String candidateHash = sha256(delivery.getDeliveryReference() + "|" + request.otp().trim());
+        String candidateHash = DeliveryAssignmentService.sha256(
+                delivery.getDeliveryReference() + "|" + request.otp().trim()
+        );
         if (!MessageDigest.isEqual(
                 candidateHash.getBytes(StandardCharsets.UTF_8),
                 delivery.getOtpHash().getBytes(StandardCharsets.UTF_8))) {
@@ -593,23 +606,27 @@ public class DeliveryLifecycleService {
         Order order = orderRepository.findByIdAndCustomerId(orderId, customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
         Delivery delivery = deliveryRepository.findByOrderIdForUpdate(order.getId())
-                .orElseThrow(() -> new BusinessRuleException("Delivery has not been dispatched yet."));
-        if (delivery.getStatus() != DeliveryStatus.OUT_FOR_DELIVERY) {
-            throw new BusinessRuleException("Delivery OTP can only be refreshed while the order is OUT_FOR_DELIVERY.");
+                .orElseThrow(() -> new BusinessRuleException("Delivery has not been initialized yet."));
+        if (delivery.getStatus() == DeliveryStatus.DELIVERED || delivery.getStatus() == DeliveryStatus.FAILED) {
+            throw new BusinessRuleException("Delivery code cannot be refreshed for completed or failed deliveries.");
         }
 
-        issueDeliveryOtpInternal(delivery, Instant.now());
+        assignmentService.issueDeliveryCode(
+                delivery,
+                Instant.now(),
+                DeliveryAssignmentService.RECEIPT_CODE_VALID_HOURS
+        );
         deliveryRepository.save(delivery);
 
         assignmentService.recordDeliveryEvent(
                 delivery,
                 "OTP_REFRESHED",
-                DeliveryStatus.OUT_FOR_DELIVERY,
-                DeliveryStatus.OUT_FOR_DELIVERY,
+                delivery.getStatus(),
+                delivery.getStatus(),
                 customerId,
                 "CUSTOMER",
                 order.getCustomer().getFullName(),
-                "Fresh 6-digit delivery OTP generated by customer."
+                "New 6-digit delivery code generated by customer."
         );
 
         return buildCustomerTrackingResponse(order);
@@ -704,27 +721,25 @@ public class DeliveryLifecycleService {
 
         List<DeliveryEvent> events = eventRepository.findByDeliveryIdOrderByCreatedAtAscIdAsc(delivery.getId());
         Rider rider = delivery.getAssignedRider();
-        boolean exposeOtp = delivery.getStatus() == DeliveryStatus.OUT_FOR_DELIVERY
+        boolean exposeOtp = delivery.getStatus() != DeliveryStatus.DELIVERED
+                && delivery.getStatus() != DeliveryStatus.FAILED
                 && delivery.getCustomerOtpCode() != null
-                && delivery.getOtpExpiresAt() != null
-                && delivery.getOtpExpiresAt().isAfter(Instant.now());
+                && (delivery.getOtpExpiresAt() == null || delivery.getOtpExpiresAt().isAfter(Instant.now()));
 
         String otpInstructions = switch (delivery.getStatus()) {
             case WAITING_FOR_RIDER, REASSIGNMENT_REQUIRED ->
-                "Your order is packed and awaiting rider assignment.";
-            case ASSIGNED ->
-                "A Medexa rider has been matched and is confirming pickup.";
-            case ACCEPTED ->
-                "Rider is on the way to " + delivery.getPharmacy().getPharmacyName() + " for pickup.";
-            case PICKED_UP ->
-                "Medicines collected from pharmacy. Delivery OTP will activate once dispatch starts.";
+                exposeOtp
+                        ? "Keep this 6-digit delivery code safe. Share it with the rider when your order arrives."
+                        : "Waiting for a rider to accept your order.";
+            case ASSIGNED, ACCEPTED, PICKED_UP ->
+                "Rider assigned. Give this 6-digit code to the rider when receiving your order.";
             case OUT_FOR_DELIVERY -> exposeOtp
-                ? "Share this 6-digit OTP only with your Medexa rider when inspecting and receiving your sealed medicine package."
-                : "Your OTP expired or reached maximum retries. Generate a fresh OTP below before handover.";
+                ? "Rider is on the way. Give this 6-digit code to the rider on delivery."
+                : "Your code expired or reached max attempts. Generate a new code below.";
             case DELIVERED ->
-                "Order delivered and confirmed via OTP verification.";
+                "Delivered and confirmed with your delivery code.";
             case FAILED ->
-                "Delivery encountered an exception. Support or automatic reassignment will follow up.";
+                "Delivery failed. Support will follow up.";
         };
 
         return new CustomerTrackingResponse(
@@ -795,16 +810,6 @@ public class DeliveryLifecycleService {
                 );
             }
         }
-    }
-
-    private void issueDeliveryOtpInternal(Delivery delivery, Instant now) {
-        int codeNum = 100000 + SECURE_RANDOM.nextInt(900000);
-        String otp = String.valueOf(codeNum);
-        delivery.setCustomerOtpCode(otp);
-        delivery.setOtpHash(sha256(delivery.getDeliveryReference() + "|" + otp));
-        delivery.setOtpExpiresAt(now.plus(deliveryProperties.getOtpExpiryMinutes(), ChronoUnit.MINUTES));
-        delivery.setOtpAttempts(0);
-        delivery.setMaxOtpAttempts(deliveryProperties.getMaxOtpAttempts());
     }
 
     private void recordOrderHistory(
@@ -880,14 +885,5 @@ public class DeliveryLifecycleService {
                 attempts,
                 events
         );
-    }
-
-    private static String sha256(String value) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(md.digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception ex) {
-            throw new IllegalStateException("Unable to hash delivery OTP.", ex);
-        }
     }
 }
