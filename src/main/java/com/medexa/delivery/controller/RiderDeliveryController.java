@@ -4,6 +4,7 @@ import com.medexa.common.api.ApiResponse;
 import com.medexa.config.OpenApiConfig;
 import com.medexa.delivery.DeliveryStatus;
 import com.medexa.delivery.dto.DeliveryDtos.CompleteDeliveryOtpRequest;
+import com.medexa.delivery.dto.DeliveryDtos.OutForDeliveryLocationRequest;
 import com.medexa.delivery.dto.DeliveryDtos.ReportDeliveryFailureRequest;
 import com.medexa.delivery.dto.DeliveryDtos.RiderDecisionRequest;
 import com.medexa.delivery.dto.DeliveryDtos.RiderDeliveryResponse;
@@ -123,14 +124,19 @@ public class RiderDeliveryController {
     }
 
     @PostMapping("/{deliveryId}/out-for-delivery")
-    @Operation(summary = "Mark parcel out for delivery and issue 6-digit customer OTP")
+    @Operation(summary = "Mark parcel out for delivery")
     public ApiResponse<RiderDeliveryResponse> outForDelivery(
             @AuthenticationPrincipal MedexaUserPrincipal principal,
             @PathVariable Long deliveryId,
-            @Valid @RequestBody(required = false) UpdateRiderLocationRequest location) {
+            @Valid @RequestBody(required = false) OutForDeliveryLocationRequest location) {
+        UpdateRiderLocationRequest mapped = (location != null
+                && location.latitude() != null
+                && location.longitude() != null)
+                ? new UpdateRiderLocationRequest(location.latitude(), location.longitude())
+                : null;
         return ApiResponse.ok(
-                "Out for delivery; customer OTP generated.",
-                deliveryLifecycleService.markOutForDelivery(principal.getUserId(), deliveryId, location)
+                "Out for delivery.",
+                deliveryLifecycleService.markOutForDelivery(principal.getUserId(), deliveryId, mapped)
         );
     }
 

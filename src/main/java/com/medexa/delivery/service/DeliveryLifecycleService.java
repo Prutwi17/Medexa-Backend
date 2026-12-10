@@ -270,7 +270,7 @@ public class DeliveryLifecycleService {
         verifyPrescriptionsBeforeDispatch(order);
 
         Instant now = Instant.now();
-        if (loc != null) {
+        if (loc != null && loc.latitude() != null && loc.longitude() != null) {
             delivery.setRiderLat(loc.latitude());
             delivery.setRiderLng(loc.longitude());
             delivery.setRiderLocationUpdatedAt(now);
