@@ -69,7 +69,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.context.annotation.Profile;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -78,13 +78,14 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Development-only sample catalog initializer.
- * Runs ONLY under the {@code dev} profile and ONLY when categories & medicines are empty.
- * Never runs in {@code test} or {@code prod}.
+ * Sample catalog & demo data initializer.
+ * Enabled by default in {@code dev} and opt-in in any environment via {@code CATALOG_SEED_ENABLED=true}.
+ * Idempotent across restarts; never runs when {@code app.seed.catalog-enabled=false} (such as {@code test}).
  */
 @Slf4j
 @Component
-@Profile("dev")
+@org.springframework.core.annotation.Order(2)
+@ConditionalOnProperty(name = "app.seed.catalog-enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class DevCatalogSeeder implements ApplicationRunner {
 
