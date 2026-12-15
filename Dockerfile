@@ -20,4 +20,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD sh -c "wget -qO- http://localhost:${PORT:-${SERVER_PORT:-8080}}/actuator/health || exit 1"
 
-ENTRYPOINT ["sh", "-c", "exec java -XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom -Dserver.port=${PORT:-${SERVER_PORT:-8080}} -jar app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java -XX:+UseContainerSupport -Xmx300m -Xss512k -Djava.security.egd=file:/dev/./urandom -Dserver.port=${PORT:-${SERVER_PORT:-8080}} -jar app.jar"]

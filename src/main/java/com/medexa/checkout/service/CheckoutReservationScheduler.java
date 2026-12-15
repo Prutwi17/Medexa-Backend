@@ -14,9 +14,13 @@ public class CheckoutReservationScheduler {
 
     @Scheduled(fixedDelay = 60000)
     public void releaseExpiredCheckoutReservations() {
-        int expiredCount = checkoutService.expireTimedOutCheckouts();
-        if (expiredCount > 0) {
-            log.info("Released stock reservations for {} expired checkout session(s).", expiredCount);
+        try {
+            int expiredCount = checkoutService.expireTimedOutCheckouts();
+            if (expiredCount > 0) {
+                log.info("Released stock reservations for {} expired checkout session(s).", expiredCount);
+            }
+        } catch (Exception ex) {
+            log.error("Checkout reservation cleanup failed: {} - {}", ex.getClass().getSimpleName(), ex.getMessage(), ex);
         }
     }
 }
