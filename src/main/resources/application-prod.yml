@@ -1,6 +1,7 @@
 spring:
   jpa:
     show-sql: false
+    database-platform: ${JPA_DATABASE_PLATFORM:com.medexa.config.MedexaTiDBDialect}
 
 server:
   error:
