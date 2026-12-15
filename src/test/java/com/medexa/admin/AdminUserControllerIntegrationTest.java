@@ -126,5 +126,41 @@ class AdminUserControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"suspended\":true}"))
                 .andExpect(status().isUnprocessableEntity());
+
+        mockMvc.perform(put("/api/v1/admin/users/" + target.getId())
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Riya Verma",
+                                  "email": "fake.user@medexa.local",
+                                  "phoneNumber": "+919811112233",
+                                  "emailVerified": true
+                                }
+                                """))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void registrationRejectsDemoAndDisposableEmails() throws Exception {
+        for (String blockedEmail : new String[] {
+                "arjun.mehta@medexa.local",
+                "user@example.com",
+                "smoke-test123@gmail.com",
+                "demo@gmail.com",
+                "someone@mailinator.com"
+        }) {
+            mockMvc.perform(post("/api/v1/auth/register/customer")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "fullName": "Real Check",
+                                      "email": "%s",
+                                      "phoneNumber": "+919800009999",
+                                      "password": "StrongPass#2026"
+                                    }
+                                    """.formatted(blockedEmail)))
+                    .andExpect(status().isUnprocessableEntity());
+        }
     }
 }

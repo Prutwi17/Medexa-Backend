@@ -1,5 +1,7 @@
 package com.medexa.medicine.service;
 
+import com.medexa.address.CustomerAddress;
+import com.medexa.address.CustomerAddressRepository;
 import com.medexa.category.Category;
 import com.medexa.category.CategoryRepository;
 import com.medexa.inventory.MedicineBatch;
@@ -18,6 +20,14 @@ import com.medexa.pharmacy.PharmacyLicense;
 import com.medexa.pharmacy.PharmacyLicenseRepository;
 import com.medexa.pharmacy.PharmacyRepository;
 import com.medexa.pharmacy.VerificationStatus;
+import com.medexa.rider.Rider;
+import com.medexa.rider.RiderAvailabilityStatus;
+import com.medexa.rider.RiderDeliveryZone;
+import com.medexa.rider.RiderDeliveryZoneRepository;
+import com.medexa.rider.RiderRepository;
+import com.medexa.rider.RiderSalaryConfig;
+import com.medexa.rider.RiderSalaryConfigRepository;
+import com.medexa.rider.VehicleType;
 import com.medexa.user.AccountStatus;
 import com.medexa.user.AuthProvider;
 import com.medexa.user.User;
@@ -29,6 +39,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +50,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,9 +58,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Storefront catalog & primary dispensing pharmacy initializer.
+ * Storefront catalog & real partner/customer initializer.
  * Enabled by default in {@code dev} and opt-in via {@code CATALOG_SEED_ENABLED=true}.
- * Seeds categories, the 80-medicine catalog, and primary pharmacy inventory without demo/test orders or riders.
+ * Seeds only real accounts, categories, the 80-medicine catalog, and VitalMed pharmacy inventory.
  */
 @Slf4j
 @Component
@@ -69,41 +81,78 @@ public class DevCatalogSeeder implements ApplicationRunner {
     private final PharmacyDeliveryZoneRepository zoneRepository;
     private final PharmacyInventoryRepository inventoryRepository;
     private final MedicineBatchRepository batchRepository;
+    private final RiderRepository riderRepository;
+    private final RiderDeliveryZoneRepository riderZoneRepository;
+    private final RiderSalaryConfigRepository riderSalaryConfigRepository;
+    private final CustomerAddressRepository customerAddressRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${DEV_PARTNER_PHARMACY_PASSWORD:}")
     private String primaryPharmacyPassword;
 
+    @Value("${DEV_RIDER_PASSWORD:}")
+    private String devRiderPassword;
+
+    @Value("${DEV_CUSTOMER_PASSWORD:}")
+    private String devCustomerPassword;
+
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        deactivateLegacyDemoAccounts();
         Pharmacy primaryPharmacy = ensurePrimaryPharmacy();
         Map<String, Category> categories = ensureCategories();
         seedCatalogFromJson(categories, primaryPharmacy);
+        ensureRealRiders();
+        ensureRealCustomers();
+    }
+
+    private void deactivateLegacyDemoAccounts() {
+        userRepository.findAll().stream()
+                .filter(u -> isDemoPlaceholderEmail(u.getEmail()))
+                .forEach(demoUser -> {
+                    if (demoUser.getAccountStatus() != AccountStatus.SUSPENDED) {
+                        demoUser.setAccountStatus(AccountStatus.SUSPENDED);
+                        userRepository.save(demoUser);
+                    }
+                    pharmacyRepository.findByUserId(demoUser.getId()).ifPresent(demoPharmacy -> {
+                        if (demoPharmacy.isAcceptingOrders()
+                                || demoPharmacy.getVerificationStatus() != VerificationStatus.SUSPENDED) {
+                            demoPharmacy.setAcceptingOrders(false);
+                            demoPharmacy.setVerificationStatus(VerificationStatus.SUSPENDED);
+                            pharmacyRepository.save(demoPharmacy);
+                        }
+                        inventoryRepository.findForPharmacy(demoPharmacy.getId(), null, Pageable.unpaged())
+                                .forEach(inv -> {
+                                    if (inv.isActive() || inv.getAvailableQuantity() > 0) {
+                                        inv.setActive(false);
+                                        inv.setAvailableQuantity(0);
+                                        inventoryRepository.save(inv);
+                                    }
+                                });
+                    });
+                });
+    }
+
+    private boolean isDemoPlaceholderEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return false;
+        }
+        String normalized = email.trim().toLowerCase(Locale.ROOT);
+        return normalized.endsWith(".local")
+                || normalized.startsWith("smoke-")
+                || normalized.endsWith("@example.com")
+                || normalized.endsWith("@medexa.local");
     }
 
     private Pharmacy ensurePrimaryPharmacy() {
-        String initialPwd = (primaryPharmacyPassword != null && !primaryPharmacyPassword.isBlank())
-                ? primaryPharmacyPassword
-                : UUID.randomUUID().toString();
-
-        User owner = userRepository.findByEmailIgnoreCase(PRIMARY_PHARMACY_EMAIL)
-                .orElseGet(() -> userRepository.save(User.builder()
-                        .fullName("Dr. Kavitha Nair")
-                        .email(PRIMARY_PHARMACY_EMAIL)
-                        .phoneNumber("+919845056800")
-                        .passwordHash(passwordEncoder.encode(initialPwd))
-                        .role(UserRole.PHARMACY)
-                        .accountStatus(AccountStatus.ACTIVE)
-                        .authProvider(AuthProvider.LOCAL)
-                        .emailVerified(true)
-                        .build()));
-
-        if (primaryPharmacyPassword != null && !primaryPharmacyPassword.isBlank()
-                && !passwordEncoder.matches(primaryPharmacyPassword, owner.getPasswordHash())) {
-            owner.setPasswordHash(passwordEncoder.encode(primaryPharmacyPassword));
-            userRepository.save(owner);
-        }
+        User owner = ensureSeededUser(
+                PRIMARY_PHARMACY_EMAIL,
+                "Dr. Kavitha Nair",
+                "+919845056800",
+                primaryPharmacyPassword,
+                UserRole.PHARMACY
+        );
 
         Pharmacy pharmacy = pharmacyRepository.findByUserId(owner.getId())
                 .orElseGet(() -> pharmacyRepository.save(Pharmacy.builder()
@@ -121,6 +170,15 @@ public class DevCatalogSeeder implements ApplicationRunner {
                         .acceptingOrders(true)
                         .verifiedAt(Instant.now())
                         .build()));
+
+        if (pharmacy.getVerificationStatus() != VerificationStatus.APPROVED || !pharmacy.isAcceptingOrders()) {
+            pharmacy.setVerificationStatus(VerificationStatus.APPROVED);
+            pharmacy.setAcceptingOrders(true);
+            if (pharmacy.getVerifiedAt() == null) {
+                pharmacy.setVerifiedAt(Instant.now());
+            }
+            pharmacyRepository.save(pharmacy);
+        }
 
         if (!pharmacyLicenseRepository.existsByLicenseNumberIgnoreCase("KA-BLR-DL-2026-0089")
                 && pharmacyLicenseRepository.findFirstByPharmacyIdOrderByCreatedAtDesc(pharmacy.getId()).isEmpty()) {
@@ -147,6 +205,197 @@ public class DevCatalogSeeder implements ApplicationRunner {
 
         seedZonesForAllBengaluruRegions(pharmacy);
         return pharmacy;
+    }
+
+    private void ensureRealRiders() {
+        ensureRider(
+                "whitefang0568@gmail.com",
+                "White Fang",
+                "+919845100568",
+                VehicleType.MOTORCYCLE,
+                "KA-01-MX-4821",
+                "Bajaj Pulsar 150",
+                "KA01-20210045821",
+                "XXXX-XXXX-4821",
+                "/api/v1/files/rider-docs/white-fang-dl.png",
+                "/api/v1/files/rider-docs/white-fang-rc.png",
+                new BigDecimal("12.935200"),
+                new BigDecimal("77.624500")
+        );
+
+        ensureRider(
+                "cerebro0568@gmail.com",
+                "Yellow Flash",
+                "+919845200568",
+                VehicleType.SCOOTER,
+                "KA-03-EL-7734",
+                "TVS Jupiter 125",
+                "KA03-20220089142",
+                "XXXX-XXXX-7734",
+                "/api/v1/files/rider-docs/yellow-flash-dl.png",
+                "/api/v1/files/rider-docs/yellow-flash-rc.png",
+                new BigDecimal("12.978400"),
+                new BigDecimal("77.640800")
+        );
+    }
+
+    private void ensureRider(
+            String email,
+            String fullName,
+            String phone,
+            VehicleType vehicleType,
+            String plateNumber,
+            String vehicleModel,
+            String dlNumber,
+            String idDocNumber,
+            String dlUrl,
+            String idUrl,
+            BigDecimal lat,
+            BigDecimal lng) {
+        User riderUser = ensureSeededUser(email, fullName, phone, devRiderPassword, UserRole.RIDER);
+
+        Rider rider = riderRepository.findByUserId(riderUser.getId())
+                .orElseGet(() -> riderRepository.save(Rider.builder()
+                        .user(riderUser)
+                        .phoneNumber(phone)
+                        .vehicleType(vehicleType)
+                        .vehicleRegistrationNumber(plateNumber)
+                        .vehicleModel(vehicleModel)
+                        .drivingLicenseNumber(dlNumber)
+                        .identityDocumentType("VEHICLE_RC_AND_ID")
+                        .identityDocumentNumber(idDocNumber)
+                        .identityDocumentUrl(idUrl)
+                        .drivingLicenseExpiry(LocalDate.now().plusYears(5))
+                        .drivingLicenseUrl(dlUrl)
+                        .serviceCity("Bengaluru")
+                        .verificationStatus(VerificationStatus.APPROVED)
+                        .availabilityStatus(RiderAvailabilityStatus.ONLINE)
+                        .currentLatitude(lat)
+                        .currentLongitude(lng)
+                        .locationUpdatedAt(Instant.now())
+                        .maxConcurrentDeliveries(1)
+                        .baseFeePerDelivery(new BigDecimal("40.00"))
+                        .build()));
+
+        boolean riderChanged = false;
+        if (rider.getDrivingLicenseUrl() == null || rider.getDrivingLicenseUrl().isBlank()) {
+            rider.setDrivingLicenseUrl(dlUrl);
+            riderChanged = true;
+        }
+        if (rider.getIdentityDocumentUrl() == null || rider.getIdentityDocumentUrl().isBlank()) {
+            rider.setIdentityDocumentUrl(idUrl);
+            riderChanged = true;
+        }
+        if (rider.getMaxConcurrentDeliveries() != 1) {
+            rider.setMaxConcurrentDeliveries(1);
+            riderChanged = true;
+        }
+        if (riderChanged) {
+            riderRepository.save(rider);
+        }
+
+        if (riderSalaryConfigRepository.findByRiderIdOrderByEffectiveFromDescIdDesc(rider.getId()).isEmpty()) {
+            riderSalaryConfigRepository.save(RiderSalaryConfig.builder()
+                    .rider(rider)
+                    .baseMonthlySalary(new BigDecimal("12000.00"))
+                    .perDeliveryIncentive(new BigDecimal("35.00"))
+                    .effectiveFrom(LocalDate.now().withDayOfMonth(1))
+                    .createdAt(Instant.now())
+                    .build());
+        }
+
+        seedRiderZones(rider, "Central Bengaluru", List.of("560001", "560002", "560008", "560025"), 1);
+        seedRiderZones(rider, "South Bengaluru", List.of("560029", "560034", "560041", "560076", "560078"), 2);
+        seedRiderZones(rider, "East Bengaluru", List.of("560037", "560038", "560048", "560066"), 3);
+        seedRiderZones(rider, "Outer East", List.of("560035", "560093", "560102", "560103"), 4);
+        seedRiderZones(rider, "North Bengaluru", List.of("560024", "560043", "560063", "560064"), 5);
+        seedRiderZones(rider, "West Bengaluru", List.of("560003", "560010", "560022", "560040"), 6);
+    }
+
+    private void ensureRealCustomers() {
+        ensureCustomer(
+                "pruthwiraj314@gmail.com",
+                "Pruthwiraj",
+                "+919845300314",
+                "42, 12th Cross, BTM 2nd Stage",
+                "Near Udupi Garden Park",
+                "560029",
+                new BigDecimal("12.915400"),
+                new BigDecimal("77.611200")
+        );
+
+        ensureCustomer(
+                "soniccode69@gmail.com",
+                "Sonic Code",
+                "+919845400069",
+                "19, 3rd Block, Koramangala",
+                "Near Sony World Junction",
+                "560034",
+                new BigDecimal("12.927900"),
+                new BigDecimal("77.627100")
+        );
+    }
+
+    private void ensureCustomer(
+            String email,
+            String fullName,
+            String phone,
+            String addressLine1,
+            String landmark,
+            String postalCode,
+            BigDecimal lat,
+            BigDecimal lng) {
+        User customer = ensureSeededUser(email, fullName, phone, devCustomerPassword, UserRole.CUSTOMER);
+
+        if (customerAddressRepository.countByCustomerId(customer.getId()) == 0) {
+            customerAddressRepository.save(CustomerAddress.builder()
+                    .customer(customer)
+                    .label("Home")
+                    .recipientName(customer.getFullName())
+                    .recipientPhone(customer.getPhoneNumber() != null ? customer.getPhoneNumber() : phone)
+                    .addressLine1(addressLine1)
+                    .landmark(landmark)
+                    .city("Bengaluru")
+                    .state("Karnataka")
+                    .postalCode(postalCode)
+                    .defaultAddress(true)
+                    .latitude(lat)
+                    .longitude(lng)
+                    .build());
+        }
+    }
+
+    private User ensureSeededUser(
+            String email,
+            String fullName,
+            String phone,
+            String configuredPassword,
+            UserRole role) {
+        String initialPwd = (configuredPassword != null && !configuredPassword.isBlank())
+                ? configuredPassword
+                : UUID.randomUUID().toString();
+
+        User user = userRepository.findByEmailIgnoreCase(email)
+                .orElseGet(() -> userRepository.save(User.builder()
+                        .fullName(fullName)
+                        .email(email)
+                        .phoneNumber(phone)
+                        .passwordHash(passwordEncoder.encode(initialPwd))
+                        .role(role)
+                        .accountStatus(AccountStatus.ACTIVE)
+                        .authProvider(AuthProvider.LOCAL)
+                        .emailVerified(true)
+                        .build()));
+
+        if (configuredPassword != null && !configuredPassword.isBlank()
+                && (user.getPasswordHash() == null || !passwordEncoder.matches(configuredPassword, user.getPasswordHash()))) {
+            user.setPasswordHash(passwordEncoder.encode(configuredPassword));
+            if (user.getAuthProvider() == AuthProvider.GOOGLE) {
+                user.setAuthProvider(AuthProvider.BOTH);
+            }
+            userRepository.save(user);
+        }
+        return user;
     }
 
     private Map<String, Category> ensureCategories() {
@@ -310,6 +559,22 @@ public class DevCatalogSeeder implements ApplicationRunner {
                     .deliveryFee(deliveryFee)
                     .minOrderAmount(minOrderAmount)
                     .estimatedDeliveryMinutes(estimatedMinutes)
+                    .active(true)
+                    .build());
+        }
+    }
+
+    private void seedRiderZones(Rider rider, String zoneName, List<String> postalCodes, int priority) {
+        for (String pin : postalCodes) {
+            if (riderZoneRepository.existsByRiderIdAndPostalCodeIgnoreCase(rider.getId(), pin)) {
+                continue;
+            }
+            riderZoneRepository.save(RiderDeliveryZone.builder()
+                    .rider(rider)
+                    .zoneName(zoneName)
+                    .city("Bengaluru")
+                    .postalCode(pin)
+                    .priorityOrder(priority)
                     .active(true)
                     .build());
         }

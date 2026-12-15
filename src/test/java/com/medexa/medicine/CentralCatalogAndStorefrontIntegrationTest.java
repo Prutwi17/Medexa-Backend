@@ -164,10 +164,10 @@ class CentralCatalogAndStorefrontIntegrationTest {
                 .andExpect(jsonPath("$.data.skippedDuplicatesCount").value(1));
 
         // 5. Register & approve pharmacy
-        Long pharmacyId = registerPharmacy("central-pharm@medexa.test", "Central Wellness Pharmacy", "KA-CENTRAL-01");
-        activateEmail("central-pharm@medexa.test");
+        Long pharmacyId = registerPharmacy("central-pharm@medexa-test.in", "Central Wellness Pharmacy", "KA-CENTRAL-01");
+        activateEmail("central-pharm@medexa-test.in");
         approvePharmacy(adminToken, pharmacyId);
-        String pharmacyToken = signIn("central-pharm@medexa.test", "StrongPass#123");
+        String pharmacyToken = signIn("central-pharm@medexa-test.in", "StrongPass#123");
 
         // 6. Pharmacy searches central catalog
         mockMvc.perform(get("/api/v1/pharmacy/medicines/catalog")
@@ -243,7 +243,7 @@ class CentralCatalogAndStorefrontIntegrationTest {
                 .andExpect(jsonPath("$.data.pharmacyOffers[0].sellingPrice").value(28.50));
 
         // 11. Customer adds central medicine to cart (CartService resolves dispensing pharmacy)
-        String customerToken = registerAndSignInCustomer("central-buyer@medexa.test");
+        String customerToken = registerAndSignInCustomer("central-buyer@medexa-test.in");
         mockMvc.perform(post("/api/v1/customer/cart/items")
                         .header("Authorization", "Bearer " + customerToken)
                         .contentType(MediaType.APPLICATION_JSON)

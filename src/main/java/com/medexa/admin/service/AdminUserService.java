@@ -8,6 +8,7 @@ import com.medexa.common.audit.AuditService;
 import com.medexa.common.exception.BusinessRuleException;
 import com.medexa.common.exception.ConflictException;
 import com.medexa.common.exception.ResourceNotFoundException;
+import com.medexa.common.validation.RealEmailValidator;
 import com.medexa.pharmacy.PharmacyRepository;
 import com.medexa.pharmacy.VerificationStatus;
 import com.medexa.rider.RiderAvailabilityStatus;
@@ -65,6 +66,7 @@ public class AdminUserService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found."));
 
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+        RealEmailValidator.assertRealEmail(normalizedEmail);
         if (!user.getEmail().equalsIgnoreCase(normalizedEmail)
                 && userRepository.existsByEmailIgnoreCaseAndIdNot(normalizedEmail, userId)) {
             throw new ConflictException("Another account already uses this email address.");

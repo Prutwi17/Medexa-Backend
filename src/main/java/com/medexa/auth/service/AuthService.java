@@ -28,6 +28,7 @@ import com.medexa.common.exception.ErrorCode;
 import com.medexa.common.exception.ForbiddenException;
 import com.medexa.common.exception.RateLimitExceededException;
 import com.medexa.common.exception.UnauthorizedException;
+import com.medexa.common.validation.RealEmailValidator;
 import com.medexa.notification.NotificationType;
 import com.medexa.notification.service.NotificationService;
 import com.medexa.pharmacy.Pharmacy;
@@ -86,6 +87,7 @@ public class AuthService {
     @Transactional
     public RegistrationResponse registerCustomer(CustomerRegisterRequest request) {
         String normalizedEmail = normalizeEmail(request.email());
+        RealEmailValidator.assertRealEmail(normalizedEmail);
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ConflictException("An account with this email address already exists.");
         }
@@ -127,6 +129,7 @@ public class AuthService {
     @Transactional
     public RegistrationResponse registerPharmacy(PharmacyRegisterRequest request) {
         String normalizedEmail = normalizeEmail(request.email());
+        RealEmailValidator.assertRealEmail(normalizedEmail);
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ConflictException("An account with this email address already exists.");
         }
@@ -184,6 +187,7 @@ public class AuthService {
     @Transactional
     public RegistrationResponse registerRider(RiderRegisterRequest request) {
         String normalizedEmail = normalizeEmail(request.email());
+        RealEmailValidator.assertRealEmail(normalizedEmail);
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ConflictException("An account with this email address already exists.");
         }
@@ -255,6 +259,7 @@ public class AuthService {
 
         GoogleTokenVerifier.GoogleIdentity identity = googleTokenVerifier.verify(request.idToken());
         String email = identity.email();
+        RealEmailValidator.assertRealEmail(email);
 
         User user = userRepository.findByGoogleSub(identity.subject())
                 .or(() -> userRepository.findByEmailIgnoreCase(email))
