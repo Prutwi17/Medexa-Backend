@@ -72,6 +72,9 @@ server:
   shutdown: graceful
 
 management:
+  health:
+    mail:
+      enabled: ${MAIL_ENABLED:false}
   endpoints:
     web:
       exposure:
