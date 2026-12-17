@@ -52,7 +52,10 @@ public class AuthController {
             HttpServletRequest request,
             HttpServletResponse response) {
         CsrfToken token = ensureCsrfCookie(request, response);
-        return ApiResponse.ok("CSRF token initialized", Map.of("headerName", token.getHeaderName()));
+        return ApiResponse.ok(
+                "CSRF token initialized",
+                Map.of("headerName", token.getHeaderName(), "token", token.getToken())
+        );
     }
 
     @PostMapping("/register/customer")
@@ -151,6 +154,7 @@ public class AuthController {
     public ApiResponse<AuthTokenResponse> refresh(
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
+        ensureCsrfCookie(httpRequest, httpResponse);
         AuthTokenResponse tokens = authService.refreshSession(
                 httpRequest,
                 httpResponse,

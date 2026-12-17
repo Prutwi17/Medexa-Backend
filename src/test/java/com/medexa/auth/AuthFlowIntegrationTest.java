@@ -362,6 +362,59 @@ class AuthFlowIntegrationTest {
                 .andExpect(jsonPath("$.data.accessToken").isNotEmpty());
     }
 
+    @Test
+    void csrfEndpointReturnsTokenAndLogoutRevokesAndClearsRefreshCookie() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/register/customer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Meera Nair",
+                                  "email": "meera.logout@medexa-test.in",
+                                  "password": "StrongPass#123"
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        User user = userRepository.findByEmailIgnoreCase("meera.logout@medexa-test.in").orElseThrow();
+        user.setEmailVerified(true);
+        userRepository.save(user);
+
+        MvcResult csrfResult = mockMvc.perform(get("/api/v1/auth/csrf"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.headerName").value("X-XSRF-TOKEN"))
+                .andExpect(jsonPath("$.data.token").isNotEmpty())
+                .andReturn();
+        Cookie xsrfCookie = csrfResult.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(xsrfCookie).isNotNull();
+
+        MvcResult loginResult = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "meera.logout@medexa-test.in",
+                                  "password": "StrongPass#123"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie refreshCookie = loginResult.getResponse().getCookie("medexa_refresh_token");
+        assertThat(refreshCookie).isNotNull();
+        Cookie loginXsrf = loginResult.getResponse().getCookie("XSRF-TOKEN");
+        Cookie activeXsrf = loginXsrf != null ? loginXsrf : xsrfCookie;
+
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .cookie(refreshCookie, activeXsrf)
+                        .header("X-XSRF-TOKEN", activeXsrf.getValue()))
+                .andExpect(status().isOk())
+                .andExpect(cookie().maxAge("medexa_refresh_token", 0));
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(refreshCookie, activeXsrf)
+                        .header("X-XSRF-TOKEN", activeXsrf.getValue()))
+                .andExpect(status().isUnauthorized());
+    }
+
     private String extractJsonValue(String json, String prefix, String suffix) {
         int start = json.indexOf(prefix);
         assertThat(start).isGreaterThanOrEqualTo(0);
